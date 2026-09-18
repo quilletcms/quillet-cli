@@ -8,6 +8,7 @@ import { ApiError, CliError, DecisionError, UsageError, errorFromResponse } from
 import type { components } from '../api/schema.js'
 import type { CommandGroup, Context } from '../main.js'
 import { pageThrough, referrerLine, withReferrers } from './content.js'
+import { resolveFolder } from './folders.js'
 
 type AssetView = components['schemas']['AssetView']
 type AssetUsage = components['schemas']['AssetUsage']
@@ -134,8 +135,7 @@ export const assets: CommandGroup = {
       .argument('<files...>', 'the files to upload')
       .option('--private', 'store the files as private, behind a signed URL')
       .option('--alt <text>', 'the description to store with every file')
-      // TODO(task 7): accept a name path via resolveFolder
-      .option('--folder <id>', 'the folder to upload into')
+      .option('--folder <id|path>', 'the folder to upload into, by id or by name path')
       .action(
         async (files: string[], options: { private?: boolean; alt?: string; folder?: string }) => {
           for (const file of files) {
@@ -148,13 +148,17 @@ export const assets: CommandGroup = {
             }
           }
           const api = ctx.api()
+          // Resolved once, before any bytes go out: a mistyped folder should refuse
+          // the whole upload rather than land the first file and then stop.
+          const folder =
+            options.folder === undefined ? undefined : await resolveFolder(ctx, options.folder)
           const uploaded: AssetView[] = []
           for (const file of files) {
             const form = new FormData()
             form.append('file', new Blob([readFileSync(file)]), basename(file))
             if (options.alt !== undefined) form.append('alt', options.alt)
             if (options.private) form.append('visibility', 'private')
-            if (options.folder !== undefined) form.append('folder', options.folder)
+            if (folder !== undefined) form.append('folder', folder)
             const asset = must(
               await api.POST(ASSETS, {
                 params: { path: where(ctx) },
