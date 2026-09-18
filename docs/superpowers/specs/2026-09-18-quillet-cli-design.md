@@ -12,7 +12,9 @@ None at the package level. The SDK is a site runtime over the delivery API; the 
 
 ### 1.2 Scope
 
-In: `login`/`logout`/`whoami`; projects and environments; content read, write, delete, history and restore; publish and unpublish with impact; schemas and validation; type generation; assets and folders; keys and members; the sync workflow (`init`, `pull`, `push`, `diff`, `status`); `backup` and a lossy `restore`. `--json` on every command.
+In: `login`/`logout`/`whoami`; seeing and choosing projects and environments (creating environments included, since a restore or a pipeline needs a target); content read, write, delete, history and restore; publish and unpublish with impact; components (`_schemas/`), singletons and folder settings; translations, review and the work queue; type generation; assets and media folders; the sync workflow (`init`, `pull`, `push`, `diff`, `status`); `backup` and `restore`. `--json` on every command.
+
+Out, by decision: the CLI operates the data of an existing project and does not administer projects or people — no project creation, no members, no API-key management; those stay on the dashboard. Backups export neither keys nor members.
 
 Out, and why: full-fidelity restore (needs a CMS import route, §10.2); environment promotion (`quillet promote`, deferred by the promotion design until its routes ship); a browser login flow (§4 explains); interactive editors; anything that talks to Mongo or a bucket directly — this tool holds an API credential and nothing else.
 
@@ -114,7 +116,7 @@ Human output on stdout: one line per item for lists, aligned columns when severa
 | 0 | done |
 | 1 | the API refused or something failed |
 | 2 | usage: unknown command, bad flag, missing project or environment |
-| 3 | a decision is needed: `diff` found conflicts, `push` was refused for a stale base, `restore` would overwrite |
+| 3 | a decision the data forces: `diff` found conflicts, `push` was refused for a stale base, an import committed only some environments |
 | 4 | no credential, or the credential was refused |
 
 ### 5.4 Confirmation
@@ -130,7 +132,6 @@ Every command accepts the global flags `--api-url`, `--project`, `--env`, `--loc
 | `login`, `logout`, `whoami` | `auth/me` | §4 |
 | `projects list` | `GET /projects` | |
 | `projects show [slug]` | `GET /projects/:p` | defaults to the configured project |
-| `projects create <slug> --name --locales --default-locale [--env main]` | `POST /projects` | personal token only (§10.1) |
 | `envs list` | `GET /projects/:p/environments` | |
 | `envs show <env>` | `GET …/environments/:env` | documents and keys counts |
 | `envs create <key> [--name]`, `envs delete <env>` | `POST`/`DELETE …/environments` | owner routes: personal token only |
@@ -139,7 +140,7 @@ Every command accepts the global flags `--api-url`, `--project`, `--env`, `--loc
 | `content put <key> --file <path> [--type] [--title --tags --schema --message]` | `PUT …/documents/*key` | type inferred from the file extension (`.json`, `.md`, `.txt`) unless given; `--if-match` sends the hash for a guarded save |
 | `content delete <key>` | `DELETE …/documents/*key` | 409 `in_use` prints the referrers from `references/*key` |
 | `content versions <key> [--limit]` | `GET …/versions/*key` | |
-| `content restore <key> --version <n>` | `versions?bodies=1` then `PUT` | writes that version's body as a new draft with the message `Restored v<n>` |
+| `content restore <key> <version>` | `versions?bodies=1` then `PUT` | writes that version's body as a new draft with the message `Restored v<n>` |
 | `content refs <key>` | `GET …/references/*key` | what points at this key |
 | `content translations <key>` | `GET …/translations/*key` | every project locale: `source`, `missing`, `partial` or `translated`, what it still inherits, and its review state |
 | `content review <key> --locale <l>` | `GET …/translations/*key` then `POST …/translations/*key/review` | records that the translation was read against the source's current version; a 409 means one of them moved |
@@ -157,8 +158,6 @@ Every command accepts the global flags `--api-url`, `--project`, `--env`, `--loc
 | `assets delete <id>` | `DELETE …/assets/:id` | 409 `in_use` prints the documents using it (`assets/:id/references`) |
 | `assets download <id> [--out]` | the `url` from `assets show` | streams the bytes; a private file uses the signed URL the API answered |
 | `folders list`, `folders create <name> [--parent]`, `folders rename <id> <name>`, `folders delete <id>` | `/projects/:p/folders` | |
-| `keys list`, `keys create <name> --kind --scopes [--env --expires]`, `keys revoke <id>` | `/projects/:p/keys` | owner routes: personal token only; `create` prints the secret once and nothing else on stdout |
-| `members list`, `members add <email> --role`, `members remove <userId>` | `/projects/:p/members` | owner routes: personal token only |
 | `init`, `pull`, `push`, `diff`, `status` | `sync/diff`, `sync/bulk`, `documents` | §7 |
 | `backup`, `restore` | many | §8 |
 
@@ -214,17 +213,25 @@ assets/<id>            the original bytes
 envs/<env>/documents/<key>.<locale>.json
                        { "document": DocumentView, "published": <version number or null>,
                          "versions": [ { ...VersionView, "body": <content> }, … newest first ] }
-keys.json              KeyView[] (never a secret)         — personal token only
-members.json           MemberView[]                       — personal token only
 ```
 
 ### 8.2 `backup`
 
-`quillet backup [--out <path>] [--dir] [--env <env>…] [--no-assets]`. Walks every environment (or the ones named), every project locale, every document the listing answers, plus every folder's `_index` (the listing hides them; fetched by key for each folder the keys imply, 404 tolerated) and every `_schemas/<name>` component (fetched by key for each name `schemas list` answers, whether or not the listing shows them), and every version with `bodies=1`, paging on `cursor`. Assets: the index, then each file's bytes through the URL the API answered, verified against `sha256` from the view; a mismatch fails the backup. Four requests in flight; ordering deterministic, so two backups of an unchanged project are byte-identical apart from `createdAt`. Needs `content:read`. Anything the credential cannot read is recorded in `skipped` and the backup still succeeds; the exit code is 0 and the summary says what was skipped.
+`quillet backup [--out <path>] [--dir] [--envs <a,b>] [--no-assets]`. Walks every environment (or the ones named), every project locale, every document the listing answers, plus every folder's `_index` (the listing hides them; fetched by key for each folder the keys imply, 404 tolerated) and every `_schemas/<name>` component (fetched by key for each name `schemas list` answers, whether or not the listing shows them), and every version with `bodies=1`, paging on `cursor`. Assets: the index, then each file's bytes through the URL the API answered, verified against `sha256` from the view; a mismatch fails the backup. Four requests in flight; ordering deterministic, so two backups of an unchanged project are byte-identical apart from `createdAt`. Needs `content:read`. Anything the credential cannot read is recorded in `skipped` and the backup still succeeds; the exit code is 0 and the summary says what was skipped.
 
-### 8.3 `restore` (lossy, this version)
+### 8.3 `restore`
 
-`quillet restore <archive> [--env <target>] [--publish] [--dry-run]` recreates the archive's content in the configured project and environment:
+`quillet restore <archive> [--env <target>] [--publish] [--dry-run] [--as-drafts]` puts an archive back. With a CMS that has the import route (`quillet-cms` design `2026-09-18-quillet-project-import-design.md`), the default is **full fidelity**:
+
+1. `POST /api/v1/projects/:project/import` with the archive's manifest, environments, folders, asset index and every environment's document records (gzip-encoded JSON). The answer names the import id and which asset bytes are needed and which the project already holds.
+2. `PUT …/import/:id/assets/:assetId` for each needed asset, four at a time, resumable: `GET …/import/:id` says what is still missing, so an interrupted restore re-run with the same archive continues.
+3. `POST …/import/:id/commit`. With `--env <target>`, the archive environment whose key matches the target — else the archive's default environment — is committed into `<target>`; without `--env`, every archive environment is committed into the target project's environment of the same key, all of which must exist and be empty (the command lists what is missing and exits 2 before staging). The counts and every server warning are printed; a 207 lists the failed environments and exits 3.
+
+Keys, version numbers, content hashes, messages, authors, timestamps, asset ids and bytes, and publish pointers survive. `--dry-run` stages, prints what would be uploaded and committed, and aborts the import. `--publish` is refused unless `--as-drafts` is given (publish pointers come back as they were). A CMS without the route answers 404 to the stage call; the command says so and stops unless `--as-drafts` was given.
+
+### 8.3.1 `restore --as-drafts` (lossy)
+
+`quillet restore <archive> --as-drafts [--env <target>] [--publish] [--dry-run]` recreates the archive's content through the ordinary write routes:
 
 1. Assets: for each entry in `assets/index.json`, find an existing asset in the target project with the same `sha256`; otherwise upload the bytes with the archived `name`, `alt` and `visibility`, into a folder of the same name path (created as needed). Record old id → new id.
 2. Documents: for each document, take the newest version's body, rewrite every `{ "$asset": "<old>" }` to the new id, and push through `sync/bulk` in batches of 500 with no `baseHash` (a restore overwrites) and no scope. `title`, `order`, `tags`, `schema`, `searchable` and `message: "Restored from backup <createdAt>"` come from the archived view.
@@ -246,7 +253,7 @@ Tests:
 
 ### 10.1 Personal tokens
 
-The management API refuses every owner-only route to a key by design (`OWNER_IS_A_PERSON`). `projects create`, `envs create|delete`, `keys *`, `members *` and the parts of `backup` that read keys and members therefore need a credential that *is* a person: a personal access token, minted by a signed-in user for themselves on an Account page, acting with that user's roles everywhere, revocable, optionally expiring, presented over HTTP basic like a key. The CLI's credential code accepts it unchanged (`login` stores it the same way). Designed separately in `quillet-cms`.
+The management API refuses every owner-only route to a key by design (`OWNER_IS_A_PERSON`). `envs create|delete` therefore needs a credential that *is* a person: a personal access token, minted by a signed-in user for themselves on an Account page, acting with that user's roles everywhere, revocable, optionally expiring, presented over HTTP basic like a key. The CLI's credential code accepts it unchanged (`login` stores it the same way). Designed separately in `quillet-cms`.
 
 ### 10.2 Import route
 
