@@ -43,6 +43,12 @@ export interface PlannedUpsert {
    * from it has to be cleared, and only a complete statement can say so.
    */
   fullMeta?: boolean
+  /**
+   * The schema the lock last recorded: the only way to tell a sidecar that *dropped*
+   * a schema (send `schema: null`, which clears it) from one that never named one
+   * (send nothing — see `fullState`).
+   */
+  lockSchema?: string | null
 }
 
 export interface PlannedDeletion {
@@ -87,7 +93,7 @@ function upsertOf(entry: DiffEntry, contentDir: string, force: boolean): Planned
     type: found.type,
     content,
     meta: readMeta(contentDir, entry.key, entry.locale),
-    ...(entry.metaChanged ? { fullMeta: true } : {}),
+    ...(entry.metaChanged ? { fullMeta: true, lockSchema: entry.lock?.meta?.schema ?? null } : {}),
     // `--force` names no base at all, so the server takes whatever is here (spec §7.5);
     // otherwise the lock's head, or `null` for a document that must not exist yet.
     ...(force ? {} : { baseHash: entry.lock?.hash ?? null }),
@@ -173,19 +179,45 @@ const chunk = <T>(items: T[], size: number): T[][] => {
   return out
 }
 
+/**
+ * Only what this sidecar actually sets.
+ *
+ * A body-only push must never clear metadata: the API reads an absent field as
+ * "leave it as it is", which is what keeps a `quillet push` of a Markdown edit from
+ * wiping a title somebody set in the dashboard. A sidecar that spells a default out
+ * — `"title": null`, `"tags": []` — says nothing this push has any claim to say, so
+ * `metaState` collapses it and the field is left off the wire.
+ */
+function partialState(u: PlannedUpsert) {
+  const state = metaState(u.meta)
+  return {
+    ...(state.title !== null ? { title: state.title } : {}),
+    ...(state.order !== 0 ? { order: state.order } : {}),
+    ...(state.tags.length ? { tags: state.tags } : {}),
+    ...(state.schema !== null ? { schema: state.schema } : {}),
+    ...(state.searchable !== null ? { searchable: state.searchable } : {}),
+  }
+}
+
+/**
+ * The sidecar as the document's whole metadata state: every field it no longer names
+ * sent at the value that clears it.
+ *
+ * `schema` is the exception. `schema: null` on a document that is bound — by its own
+ * row, by its folder's default, by its default-locale base — is refused 422 with
+ * `This document is bound to \`<name>\`; delete it to write a body without one.`
+ * (`assertStaysBound`). A checkout that never recorded a schema has no opinion about
+ * that binding, so it says nothing: `null` goes out only when the lock held a schema
+ * and the sidecar has since let go of it, which is a person clearing it on purpose.
+ */
+function fullState(u: PlannedUpsert) {
+  const { schema, ...rest } = metaState(u.meta)
+  if (schema === null && (u.lockSchema ?? null) === null) return rest
+  return { ...rest, schema }
+}
+
 function documentBody(u: PlannedUpsert) {
-  const meta = u.meta ?? {}
-  // The sidecar changed, so it is the whole truth about this document's metadata:
-  // every field it no longer names is sent as the value that clears it.
-  const fields = u.fullMeta
-    ? metaState(u.meta)
-    : {
-        ...(meta.title !== undefined ? { title: meta.title } : {}),
-        ...(meta.order !== undefined ? { order: meta.order } : {}),
-        ...(meta.tags !== undefined ? { tags: meta.tags } : {}),
-        ...(meta.schema !== undefined ? { schema: meta.schema } : {}),
-        ...(meta.searchable !== undefined ? { searchable: meta.searchable } : {}),
-      }
+  const fields = u.fullMeta ? fullState(u) : partialState(u)
   return {
     key: u.key,
     locale: u.locale,
