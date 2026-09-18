@@ -1,0 +1,256 @@
+# Quillet — `@quillet/cli`, the command line
+
+Status: designed 2026-09-18. Builds on the CMS design (`quillet-cms/docs/superpowers/specs/2026-09-09-quillet-cms-design.md`, §5.1 management API and §7 CLI, whose sync scope, on-disk layout and three-way diff are taken here unchanged) and on the SDK design (`quillet-js/docs/superpowers/specs/2026-09-18-quillet-js-sdk-design.md`, §3 configuration, which this shares). Two CMS follow-ups this design depends on for parts of its surface are named in §10 and designed separately.
+
+## 1. What this is
+
+Everything a person or a CI job does to a Quillet project from a terminal: sign in, manage content, publish, manage files and folders, generate types, keep a folder of content in sync with a repository, and take and restore backups. It talks only to the management API (`/api/v1`) with a `cli` key, or a personal token once the CMS has them (§10.1).
+
+### 1.1 Relationship to the SDK
+
+None at the package level. The SDK is a site runtime over the delivery API; the CLI is a developer tool over the management API. They share a config file (§3), a credential variable name (§4), the practice of generating wire types from the CMS's `openapi.json`, and the shape of their errors — and nothing else. The CLI copies the few small helpers it needs rather than depending on `@quillet/sdk`, so the two evolve on their own clocks. If a command ever needs to read published content the way a site does, that command imports the SDK, and only that command.
+
+### 1.2 Scope
+
+In: `login`/`logout`/`whoami`; projects and environments; content read, write, delete, history and restore; publish and unpublish with impact; schemas and validation; type generation; assets and folders; keys and members; the sync workflow (`init`, `pull`, `push`, `diff`, `status`); `backup` and a lossy `restore`. `--json` on every command.
+
+Out, and why: full-fidelity restore (needs a CMS import route, §10.2); environment promotion (`quillet promote`, deferred by the promotion design until its routes ship); a browser login flow (§4 explains); interactive editors; anything that talks to Mongo or a bucket directly — this tool holds an API credential and nothing else.
+
+### 1.3 Runtimes
+
+Node 22.12 or later (the config loader relies on `require()` of ES modules, as the SDK's does), developed and tested on 26. macOS, Linux and Windows; paths and the credentials file are handled with `node:path` and `node:os`, never string concatenation.
+
+## 2. Package shape
+
+`@quillet/cli` on npm, published from the `quillet-cli` repository, ESM only, built by `tsc`, bin `quillet`. Dependencies, pinned at design time: `commander` 15 (the command tree and help), `openapi-fetch` 0.17 (a typed client over the generated paths), `tar` 7 (archives), `@inquirer/prompts` 8 (the login prompt and confirmations), `picocolors` 1 (colour that respects `NO_COLOR` and non-TTY). Dev: `openapi-typescript` 7, TypeScript 6, Vitest, ESLint and Prettier with the CMS's rules.
+
+```
+src/
+  main.ts            run(argv, io): builds the commander program, parses, returns the exit code
+  cli.ts             #!/usr/bin/env node — calls run(process.argv.slice(2), realIo)
+  io.ts              Io: stdout, stderr, stdin, isTTY, env, cwd, home, fetch, now
+  api/schema.ts      generated from openapi.json (committed)
+  api/client.ts      createApi(config, credential, fetch): openapi-fetch client + retry + errors
+  api/errors.ts      CliError tree, envelope mapping, redaction
+  config.ts          .quilletrc + env + flags → Config (apiUrl, project, env, sync)
+  credentials.ts     ~/.quillet/credentials read/write, QUILLET_MANAGEMENT_KEY
+  output.ts          tables, key/value blocks, --json, colour
+  commands/<group>.ts  one file per group in §6, each exporting register(program, ctx)
+  sync/layout.ts     key+locale ↔ file path, extensions by type
+  sync/lock.ts       quillet.lock read/write
+  sync/diff.ts       local scan + sync/diff call → verdicts
+  sync/push.ts       plan → sync/bulk batches with baseHash
+  sync/pull.ts       remote → files + lock
+  backup/export.ts   the walk that writes an archive
+  backup/archive.ts  the format (§8.1): write/read a directory or .tgz
+  backup/restore.ts  the lossy restore (§8.3)
+```
+
+`run(argv, io)` is the only entry the tests need: every command test drives the real parser with a fake API, fake stdio and a temporary home. `io.fetch` is injectable, so nothing in the test suite touches the network.
+
+## 3. Configuration
+
+The same file the SDK reads, with the same rules (SDK design §3): `.quilletrc` (JSON), `.quilletrc.json`, or `quillet.config.{js,mjs,ts}` found by walking up from the working directory, or the file `QUILLET_CONFIG` names; `${VAR}` resolved from the environment, with `QUILLET_MANAGEMENT_KEY`, `QUILLET_KEY_ID` and `QUILLET_KEY_SECRET` refused as sources; unknown keys refused; `project` and `env` validated as slugs.
+
+The CLI reads `apiUrl`, `project`, `env` and `locale` and adds one section of its own:
+
+```json
+{
+  "apiUrl": "https://cms.example.com",
+  "project": "docs-site",
+  "env": "main",
+  "sync": {
+    "contentDir": "content",
+    "scope": [
+      { "prefix": "docs/" },
+      { "prefix": "landing/", "locales": ["en-US", "de-DE"] }
+    ]
+  }
+}
+```
+
+`sync.contentDir` defaults to `content`; `sync.scope` is the list the CMS design §7.1 defines and `sync/diff` and `sync/bulk` enforce. The SDK ignores the `sync` key (a one-line follow-up in `quillet-js`, so a site repo keeps one file for both tools). The SDK's `assets`, `cache`, `refs` and `retry` keys are ignored by the CLI in turn.
+
+Precedence, highest first: command flags (`--api-url`, `--project`, `--env`, `--locale`), environment (`QUILLET_API_URL`, `QUILLET_PROJECT`, `QUILLET_ENV`, `QUILLET_LOCALE`), the file, defaults. A command that needs a project or environment and has none reports which flag, variable or file key would supply it, and exits 2.
+
+## 4. Credentials
+
+A `cli` key, minted on the dashboard's Keys page, is the credential. A personal token (§10.1) will be a second kind the same code path accepts.
+
+- `quillet login [--api-url <url>] [--key-id <id>]` prompts for the key id and the secret (the secret is never echoed; with `--key-id` given and stdin not a TTY, the secret is read from stdin so CI can pipe it), verifies the pair with `GET /api/v1/auth/me`, and stores it.
+- The store is `~/.quillet/credentials` (`QUILLET_HOME` overrides the directory), a JSON object keyed by API URL, written with mode `0600`, and refused on read if the file is group- or world-readable on POSIX:
+  ```json
+  { "https://cms.example.com": { "keyId": "qk_…", "secret": "qs_…", "savedAt": "2026-09-18T12:00:00Z" } }
+  ```
+- `quillet logout [--api-url]` removes one entry; `quillet whoami` prints what `auth/me` answers for the credential in force.
+- `QUILLET_MANAGEMENT_KEY` as `keyId:secret` overrides the store. It is the variable the SDK's type generator already reads, so a site's CI sets it once. It is deliberately not `QUILLET_KEY_ID`, which in a site repo holds a delivery key the management API refuses with a 403.
+- Resolution: `--key` flag (`keyId:secret`, for one-off use), else `QUILLET_MANAGEMENT_KEY`, else the store entry for the API URL in force. None → exit 4 with `Run quillet login for https://…`.
+- The secret never appears in output, a log line, an error message or a URL. `api/errors.ts` redacts it from every envelope, as the SDK does.
+
+Why no password login: accounts that arrived through GitHub or Google have no password, and closed registration makes that the common case. Why no browser flow yet: it needs a CMS route and a dashboard screen; §10.1's personal tokens are the cheaper first step and serve CI equally.
+
+## 5. The client, output, exit codes
+
+### 5.1 Client
+
+`openapi-fetch` over `api/schema.ts`, so every path, parameter and body is typed against the CMS contract. Basic auth on every request. Retries on 429 and 503 for idempotent methods only, honouring `Retry-After` up to five seconds, else 250 ms doubling, two attempts. `User-Agent: quillet-cli/<version>`.
+
+Errors are one class tree: `CliError` with `exitCode`, and `ApiError` beneath it carrying the envelope's `error` code, `message`, and `fields` from a 422 (dotted paths → messages, printed one per line as `  locale: Unknown locale.`). `ConflictError` for 409 (`in_use`, `base_mismatch`, `conflict`) with the envelope's detail, `AuthError` for 401 and the key-kind 403s, `NotFoundError` for 404. A thrown fetch is a `NetworkError` naming only the origin.
+
+### 5.2 Output
+
+Human output on stdout: one line per item for lists, aligned columns when several fields matter, a key/value block for `show` commands, and a one-sentence summary for writes (`Published docs/intro (en-US) v4.`). Colour through `picocolors`, off when stdout is not a TTY or `NO_COLOR` is set. Progress for long walks (`pull`, `backup`) goes to stderr so `--json` output stays parseable.
+
+`--json` prints, on stdout, the API's answer for a single-call command, or the command's own result object for composite ones (`diff`, `push`, `backup`), and nothing else. Errors are always JSON on stderr under `--json`: `{ "error": "<code>", "message": "…", "fields": {…} }`.
+
+`--quiet` suppresses the summary line; `--verbose` prints each request's method, path and status to stderr (never a body, never a header).
+
+### 5.3 Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | the API refused or something failed |
+| 2 | usage: unknown command, bad flag, missing project or environment |
+| 3 | a decision is needed: `diff` found conflicts, `push` was refused for a stale base, `restore` would overwrite |
+| 4 | no credential, or the credential was refused |
+
+### 5.4 Confirmation
+
+Commands that delete, unpublish, revoke, remove a member, or restore ask `Delete docs/intro (en-US)? [y/N]` on a TTY. Without a TTY they refuse with exit 2 unless `--yes` is given. `--yes` never bypasses a 409: an in-use document stays refused.
+
+## 6. Commands
+
+Every command accepts the global flags `--api-url`, `--project`, `--env`, `--locale`, `--key`, `--json`, `--yes`, `--quiet`, `--verbose`. `<key>` is a document key like `docs/intro`. Locale defaults to the project's default, from the config's `locale` or the project.
+
+| Command | Route(s) | Notes |
+|---|---|---|
+| `login`, `logout`, `whoami` | `auth/me` | §4 |
+| `projects list` | `GET /projects` | |
+| `projects show [slug]` | `GET /projects/:p` | defaults to the configured project |
+| `projects create <slug> --name --locales --default-locale [--env main]` | `POST /projects` | personal token only (§10.1) |
+| `envs list` | `GET /projects/:p/environments` | |
+| `envs show <env>` | `GET …/environments/:env` | documents and keys counts |
+| `envs create <key> [--name]`, `envs delete <env>` | `POST`/`DELETE …/environments` | owner routes: personal token only |
+| `content list [prefix] [--type] [--all-locales]` | `GET …/documents` | pages through `cursor`; `--all-locales` repeats per project locale |
+| `content get <key>` | `GET …/documents/*key` | body to stdout; `--meta` for the view without the body |
+| `content put <key> --file <path> [--type] [--title --tags --schema --message]` | `PUT …/documents/*key` | type inferred from the file extension (`.json`, `.md`, `.txt`) unless given; `--if-match` sends the hash for a guarded save |
+| `content delete <key>` | `DELETE …/documents/*key` | 409 `in_use` prints the referrers from `references/*key` |
+| `content versions <key> [--limit]` | `GET …/versions/*key` | |
+| `content restore <key> --version <n>` | `versions?bodies=1` then `PUT` | writes that version's body as a new draft with the message `Restored v<n>` |
+| `content refs <key>` | `GET …/references/*key` | what points at this key |
+| `publish <keys…> [--locale] [--impact]` | `GET …/publish-impact/*key` then `POST …/publish` | `--impact` prints what changes and exits without publishing; without it the impact is shown once before the confirmation on a TTY |
+| `unpublish <keys…>` | `POST …/unpublish` | |
+| `schemas list` | `GET …/schemas` | draft vs published versions, document counts |
+| `schemas validate <name> [--published]` | `POST …/schemas/:name/validate` | one line per failing document, exit 1 when any fail |
+| `types [--out <file>] [--draft]` | `GET …/types` | identical behaviour to the SDK's generator: `If-None-Match` from the file's first line, `wrote` or `is up to date` |
+| `assets list [--q --mime --folder --visibility]` | `GET /projects/:p/assets` | |
+| `assets show <id>` | `GET …/assets/:id` | |
+| `assets upload <file…> [--private] [--alt] [--folder <id\|path>]` | `POST …/assets` | multipart; several files sequentially; `--folder` accepts a folder id or a `/`-separated name path resolved through `folders list` |
+| `assets update <id> [--name --alt --visibility --folder]` | `PATCH …/assets/:id` | |
+| `assets delete <id>` | `DELETE …/assets/:id` | 409 `in_use` prints the documents using it (`assets/:id/references`) |
+| `assets download <id> [--out]` | the `url` from `assets show` | streams the bytes; a private file uses the signed URL the API answered |
+| `folders list`, `folders create <name> [--parent]`, `folders rename <id> <name>`, `folders delete <id>` | `/projects/:p/folders` | |
+| `keys list`, `keys create <name> --kind --scopes [--env --expires]`, `keys revoke <id>` | `/projects/:p/keys` | owner routes: personal token only; `create` prints the secret once and nothing else on stdout |
+| `members list`, `members add <email> --role`, `members remove <userId>` | `/projects/:p/members` | owner routes: personal token only |
+| `init`, `pull`, `push`, `diff`, `status` | `sync/diff`, `sync/bulk`, `documents` | §7 |
+| `backup`, `restore` | many | §8 |
+
+A command on an owner route run with a key gets the API's own message (`This needs the owner role, which an API key never has.`) followed by one line from the CLI: `Sign in with a personal token to do this.` Exit 4.
+
+## 7. Sync
+
+Taken from the CMS design §7 as written; restated here only where the CLI has to decide something.
+
+### 7.1 `init`
+
+Writes the `sync` section into `.quilletrc` (creating the file with `apiUrl` and `project` from flags or prompts when it does not exist), creates `contentDir`, and runs `pull` for the declared scope. Refuses to run when `contentDir` already holds files outside the scope, naming them.
+
+### 7.2 Layout
+
+`<contentDir>/<key>.<locale>.<ext>` with `ext` `json`, `md` or `txt` by document type; a folder's `_index` at `<contentDir>/<folder>/_index.<locale>.json`. A `json` file holds the body only; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar `<key>.<locale>.meta.json` when any of them is set, so a Markdown file stays a Markdown file. The content hash the lock and `sync/diff` use is the CMS's `contentHash` rule over the body (the same sha256 the API reports), computed locally by `sync/layout.ts` and asserted against the API's answer in the integration suite.
+
+### 7.3 Lock
+
+`quillet.lock`, committed, JSON, one entry per `key` and locale the checkout manages: `{ "version": 4, "hash": "<sha256>" }`, keys sorted, so a diff of the lock in a pull request reads. Written after every successful `pull` or `push`, from the API's answer, never from local computation alone.
+
+### 7.4 `diff` and `status`
+
+`diff` scans the content directory, hashes every file inside the scope, sends `{ scope, documents: [{ key, locale, hash, lockHash, lockVersion }] }` to `sync/diff`, and prints one line per document that is not `unchanged`, grouped by verdict, plus a summary. `status` is `diff` in short form. Files inside `contentDir` but outside the scope are listed as `ignored` with a warning, never sent. Exit 3 when any verdict is `conflict`, 0 otherwise.
+
+### 7.5 `push`
+
+Builds the plan from `diff`: `local-change` and `new-local` become upserts with `baseHash` from the lock (`null` for new), `missing-local` becomes a deletion only with `--allow-delete`, `conflict` refuses the whole push unless `--force` (which omits `baseHash`). Batches of at most 500 go to `sync/bulk` with the scope; a 409 `base_mismatch` prints the conflicts and exits 3 with nothing applied, which the API guarantees. `--dry-run` prints the plan and exits 0. A push produces drafts; `--publish` follows it with a `publish` of exactly the documents the push created or updated.
+
+### 7.6 `pull`
+
+Lists documents in the scope (`GET documents?prefix=` per prefix and locale, paged), fetches each body, writes files and the lock. A local file with `local-change` or `conflict` is left alone and reported unless `--force`. Deletions on the server inside the scope remove the local file only with `--force`; otherwise they are reported.
+
+## 8. Backup and restore
+
+### 8.1 Archive format, version 1
+
+A directory, or a gzipped tar of one (`--dir` chooses; the default is `quillet-<project>-<YYYYMMDD-HHmmss>.tgz`). Everything is JSON except asset bytes. The format is stable and versioned so that the CMS import route (§10.2) can consume it unchanged.
+
+```
+manifest.json          { "format": 1, "cli": "<version>", "apiUrl", "project", "createdAt",
+                         "counts": { "environments", "documents", "versions", "assets", "bytes" },
+                         "skipped": [{ "what": "keys", "reason": "<the API's message>" }] }
+project.json           ProjectView
+environments.json      EnvironmentView[]
+folders.json           FolderView[]
+assets/index.json      AssetView[] with `url` removed, sorted by id
+assets/<id>            the original bytes
+envs/<env>/documents/<key>.<locale>.json
+                       { "document": DocumentView, "published": <version number or null>,
+                         "versions": [ { ...VersionView, "body": <content> }, … newest first ] }
+keys.json              KeyView[] (never a secret)         — personal token only
+members.json           MemberView[]                       — personal token only
+```
+
+### 8.2 `backup`
+
+`quillet backup [--out <path>] [--dir] [--env <env>…] [--no-assets]`. Walks every environment (or the ones named), every project locale, every document including `_index` folders and `_schemas/` components (fetched by key, since the listing hides them), and every version with `bodies=1`, paging on `cursor`. Assets: the index, then each file's bytes through the URL the API answered, verified against `sha256` from the view; a mismatch fails the backup. Four requests in flight; ordering deterministic, so two backups of an unchanged project are byte-identical apart from `createdAt`. Needs `content:read`. Anything the credential cannot read is recorded in `skipped` and the backup still succeeds; the exit code is 0 and the summary says what was skipped.
+
+### 8.3 `restore` (lossy, this version)
+
+`quillet restore <archive> [--env <target>] [--publish] [--dry-run]` recreates the archive's content in the configured project and environment:
+
+1. Assets: for each entry in `assets/index.json`, find an existing asset in the target project with the same `sha256`; otherwise upload the bytes with the archived `name`, `alt` and `visibility`, into a folder of the same name path (created as needed). Record old id → new id.
+2. Documents: for each document, take the newest version's body, rewrite every `{ "$asset": "<old>" }` to the new id, and push through `sync/bulk` in batches of 500 with no `baseHash` (a restore overwrites) and no scope. `title`, `order`, `tags`, `schema`, `searchable` and `message: "Restored from backup <createdAt>"` come from the archived view.
+3. With `--publish`, publish every document whose archived `published` was non-null.
+
+Before doing anything it prints what will be created, updated and uploaded, and the sentence *"Version history, asset ids and timestamps are not restored by this command."*, then asks unless `--yes`. `--dry-run` stops after the plan. Environments, folders' ids, keys and members are not restored. Needs `content:write` (and `content:publish` for `--publish`).
+
+## 9. Repository, tooling, testing
+
+Tooling as the SDK's: TypeScript 6 strict NodeNext, ESM, `tsc` to `dist/`, Vitest, ESLint and Prettier with the CMS's rules, `.nvmrc` 26, `engines >=22.12`, GitHub Actions on Node 22 and 26 with publish on a `v*` tag, `openapi.json` copied from the CMS and `src/api/schema.ts` generated and committed.
+
+Tests:
+
+- Unit: config precedence and the `sync` section; the credentials store (mode, refusal of a readable file, override order); the client (auth header, retries, error mapping, redaction, `fields` printing); output (tables, `--json` purity: nothing but JSON on stdout); layout (key ↔ path both ways, extensions, `_index`, the sidecar); lock (sorted, round trip); diff planning (every verdict → action, `--allow-delete`, `--force`); push batching and 409 handling; the archive (write, read, tar and dir, manifest counts); restore planning (asset dedupe by sha256, pointer rewrite at any depth, publish set).
+- Commands: `run(argv, io)` per group with a fake API answering recorded envelopes; every command's happy path, its `--json` output, its exit code on 401/403/404/409/422, and confirmation with and without a TTY.
+- Integration, gated by `QUILLET_SMOKE_URL`, `QUILLET_SMOKE_PROJECT` and `QUILLET_SMOKE_MANAGEMENT_KEY`: `login` from stdin, `init` in a temp dir, `push` of two documents and an asset, `publish`, `diff` clean, `backup` to a tgz, `restore --dry-run` into a second environment named by `QUILLET_SMOKE_RESTORE_ENV`, then a real restore and a `diff` that reads clean.
+
+## 10. CMS follow-ups this design depends on
+
+### 10.1 Personal tokens
+
+The management API refuses every owner-only route to a key by design (`OWNER_IS_A_PERSON`). `projects create`, `envs create|delete`, `keys *`, `members *` and the parts of `backup` that read keys and members therefore need a credential that *is* a person: a personal access token, minted by a signed-in user for themselves on an Account page, acting with that user's roles everywhere, revocable, optionally expiring, presented over HTTP basic like a key. The CLI's credential code accepts it unchanged (`login` stores it the same way). Designed separately in `quillet-cms`.
+
+### 10.2 Import route
+
+`restore` in §8.3 is lossy. A CMS route that takes the §8.1 archive and recreates a project with its asset ids, version history, timestamps and publish pointers is the full-fidelity restore. The archive format is frozen at version 1 so that the route and the CLI's `backup` agree. Designed separately in `quillet-cms`; until it ships, `restore` prints its lossy sentence.
+
+## 11. Decisions
+
+| Decision | Chosen | Rejected | Why |
+|---|---|---|---|
+| Relationship to the SDK | Independent package, shared conventions | Depend on `@quillet/sdk`; a shared core package | Different API, credential and lifecycle; the real overlap is ~250 lines |
+| Command tree | `commander`, one file per group | oclif; a generated API mirror | Right size for ~40 commands; sync and backup are bespoke either way |
+| Credential | `cli` key via `login` store or `QUILLET_MANAGEMENT_KEY` | Password login; browser flow | OAuth accounts have no password; the variable already exists in the SDK's typegen |
+| Config file | The SDK's `.quilletrc` plus a `sync` section | A CLI-only file | One file per site repo; the SDK ignores the section |
+| Owner routes | Ship the commands; require a personal token | Drop them; session login | Full control was the ask; tokens are the CMS change that makes it true |
+| Backup | Portable archive through the API | mongodump and bucket sync | Works anywhere with an API key; operators keep their own infrastructure backups |
+| Restore | Lossy now, import route later | Wait for the import route | A usable restore today; the format is frozen so nothing is thrown away |
+| Sidecar for metadata | `<key>.<locale>.meta.json` | Front matter in Markdown | A Markdown file stays valid Markdown and a JSON file stays the body |
