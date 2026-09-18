@@ -8,7 +8,7 @@ export const auth: CommandGroup = {
   register(program, ctx) {
     program
       .command('login')
-      .description('store a cli key for an API URL')
+      .description('store a personal token or a cli key for an API URL')
       .option('--key-id <id>', 'the key id; the secret is then read from stdin off a terminal')
       .action(async (opts: { keyId?: string }) => {
         const apiUrl = ctx.apiUrl()
@@ -45,7 +45,7 @@ export const auth: CommandGroup = {
 
     program
       .command('logout')
-      .description('forget the stored key for an API URL')
+      .description('forget the stored token for an API URL')
       .action(() => {
         const apiUrl = ctx.apiUrl()
         const store = readStore(ctx.io)

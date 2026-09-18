@@ -1,1 +1,213 @@
-# quillet-cli
+# @quillet/cli
+
+The command line for [Quillet](https://github.com/quilletcms/quillet-cms). It reads and writes
+content, publishes it, manages components, files and folders, generates TypeScript types, keeps a
+folder of a repository in sync with an environment, and takes backups — everything over the
+management API (`/api/v1`), with `--json` on every command. Node 22.12+ (developed on 26).
+
+```bash
+npm install -g @quillet/cli
+# or, in a repository
+npm install --save-dev @quillet/cli && npx quillet --help
+```
+
+The CLI works **inside a project that already exists**. Creating projects, inviting people and
+minting API keys are decisions a person makes on the dashboard; this tool is handed a credential
+and operates the project's data.
+
+## Sign in
+
+Quillet authenticates the command line with a token and nothing else — a **personal access token**
+minted on the dashboard's Account page, or a project **`cli` key** minted on its Keys page. There
+is no password sign-in and no registration here.
+
+```bash
+quillet login --api-url https://cms.example.com     # prompts for the id and the secret
+quillet whoami
+quillet logout --api-url https://cms.example.com
+```
+
+The pair is verified against `auth/me` before anything is stored. The store is
+`~/.quillet/credentials` (`QUILLET_HOME` moves the directory), written `0600` and refused if it is
+group- or world-readable. The secret never appears in output, in an error message or in a URL.
+
+In CI, set `QUILLET_MANAGEMENT_KEY` to `<keyId>:<secret>` instead of logging in; `--key` does the
+same for one run. Resolution is `--key`, then `QUILLET_MANAGEMENT_KEY`, then the store entry for
+the API URL in force. With none of them, the command exits 4 and says which to set.
+
+Which token you need depends on the command: `envs create` and `envs delete` are owner routes, and
+an API key is refused them by design with `This needs the owner role, which an API key never has.`
+followed by `Sign in with a personal token to do this.` Everything else works with a `cli` key
+holding the right scopes (`content:read`, `content:write`, `content:publish`, `assets:write`).
+
+## Configure
+
+The CLI reads the **same `.quilletrc` as the SDK** — one file per repository — and adds a `sync`
+section the SDK ignores:
+
+```json
+{
+  "apiUrl": "https://cms.example.com",
+  "project": "docs-site",
+  "env": "main",
+  "locale": "en-US",
+  "sync": {
+    "contentDir": "content",
+    "scope": [{ "prefix": "docs/" }, { "prefix": "landing/", "locales": ["en-US", "de-DE"] }]
+  }
+}
+```
+
+`.quilletrc`, `.quilletrc.json` or `quillet.config.{js,mjs,ts}`, found by walking up from the
+working directory, or the file `QUILLET_CONFIG` names. Any string may hold `${VAR}`; a credential
+variable in the file is refused. A scope prefix is a folder path in the CMS's own key grammar —
+lowercase segments of letters, digits, dots, dashes and underscores — and the reserved
+`_schemas/` and `_singletons/` are prefixes like any other.
+
+Precedence, highest first: flags (`--api-url`, `--project`, `--env`, `--locale`), environment
+(`QUILLET_API_URL`, `QUILLET_PROJECT`, `QUILLET_ENV`, `QUILLET_LOCALE`), the file, defaults. A
+command that needs a project or an environment and has none names the flag, the variable and the
+file key that would supply it, and exits 2.
+
+## The commands
+
+Every command takes the global flags `--api-url`, `--project`, `--env`, `--locale`, `--key`,
+`--json`, `--yes`, `--quiet` and `--verbose`. `quillet <group> --help` prints the rest.
+
+| Group      | One example                                                              |
+| ---------- | ------------------------------------------------------------------------ |
+| sign in    | `quillet whoami`                                                         |
+| `projects` | `quillet projects show`                                                  |
+| `envs`     | `quillet envs create staging`                                            |
+| `content`  | `quillet content put docs/intro --file intro.md --message "First draft"` |
+| `publish`  | `quillet publish docs/intro docs/guides/_index`                          |
+| `schemas`  | `quillet schemas put hero --file hero.schema.json`                       |
+| `types`    | `quillet types --out src/quillet.d.ts`                                   |
+| `assets`   | `quillet assets upload hero.png --folder docs/images`                    |
+| `folders`  | `quillet folders list`                                                   |
+| sync       | `quillet push --publish`                                                 |
+| `backup`   | `quillet backup --dir --out ./snapshot`                                  |
+
+Some details worth knowing before you reach for `--help`:
+
+- A document key is a path like `docs/intro`. Folder settings (`docs/_index`), components
+  (`_schemas/hero`) and singletons (`_singletons/nav`) are documents too, written with the same
+  `content` commands; `schemas get|put|delete` is sugar over `_schemas/`.
+- `content restore <key> <version>` takes the version as a **positional argument** —
+  `--version` belongs to the program itself.
+- `publish` shows what else changes before it asks; `--impact` prints that and stops.
+- `content translations <key>` says how complete every locale is, `content work-queue` lists what
+  is unfinished, and `content review <key> --locale de-DE` records that a translation was read.
+- `assets upload --folder` takes a folder id or a `/`-separated path of folder names.
+- Deleting, unpublishing and restoring ask first on a terminal; off one they need `--yes`.
+
+## Sync a repository with an environment
+
+```bash
+quillet init --scope docs/ --content-dir content   # writes the sync section, then pulls
+quillet diff                                       # what moved, and where
+quillet push --publish                             # send local changes, publish what changed
+quillet pull                                       # bring the working copy up to the server
+```
+
+**Layout.** `<contentDir>/<key>.<locale>.<ext>`, with `ext` `json`, `md` or `txt` by document
+type. A folder's settings live at `<contentDir>/<folder>/_index.<locale>.json` (the root's at
+`<contentDir>/_index.<locale>.json`), components at `<contentDir>/_schemas/<name>.<locale>.json`
+and singletons at `<contentDir>/_singletons/<name>.<locale>.json`. A `json` file holds the body
+and nothing else; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar
+`<key>.<locale>.meta.json` beside it, so a Markdown file stays valid Markdown.
+
+**The lock.** `quillet.lock` records the version and content hash of every document the checkout
+manages, written from the server's answer after every `pull` and `push`. Commit it: it is what
+lets `diff` tell "I changed this" from "somebody else did", and a diff of it in a pull request
+reads.
+
+**Conflicts.** A document that moved on both sides is a `conflict`: `diff` lists it and exits 3,
+and `push` refuses the whole batch rather than half-applying it. Resolve it by pulling
+(`pull --force` takes the server's copy) or by pushing yours with `push --force`, which names no
+base. `push --dry-run` prints the plan — `+ create`, `~ update`, `- delete`, `! conflict`,
+`. skipped` — and does nothing. Deletions are never sent unless you ask with `--allow-delete`.
+
+Because the CMS hashes a document's **body**, an edit to a sidecar alone is invisible to the
+server's diff; the CLI compares it against the lock instead and says so, and tells you whether the
+push you are about to run carries it.
+
+## Backup and restore
+
+```bash
+quillet backup                              # quillet-<project>-<YYYYMMDD-HHmmss>.tgz
+quillet backup --dir --out ./snapshot       # a directory instead
+quillet backup --envs main,staging --no-assets
+quillet restore ./snapshot --env staging --dry-run
+quillet restore ./snapshot --env staging --publish
+```
+
+A backup walks every environment (or the ones `--envs` names), every locale, every document
+including folder settings and components, every version with its body, and every file's bytes,
+verified against the sha256 the API answered. The format is a frozen version 1 archive, and two
+backups of an unchanged project are byte-identical apart from `createdAt`.
+
+API keys and members are **not** exported: they are managed on the dashboard, and the manifest's
+`skipped` list says so.
+
+`restore` is lossy, and says it before it does anything:
+
+> Version history, asset ids and timestamps are not restored by this command.
+
+It matches files by sha256 and uploads only what is missing, rebuilds the folder name paths it
+needs, and writes the newest archived body of every document as a new draft (`--publish` publishes
+what the archive had published). It writes into the environment `--env` names, taking the archive's
+environment of the same key when it has one, else the archive's default.
+
+## `--json` and exit codes
+
+`--json` prints, on stdout, the API's answer for a single-call command or the command's own result
+object for a composite one (`diff`, `push`, `backup`), and nothing else — progress and warnings go
+to stderr. An error under `--json` is `{ "error": …, "message": …, "fields": … }` on stderr.
+`--quiet` drops the summary line; `--verbose` logs each request's method, path and status.
+
+| Code | Meaning                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------- |
+| 0    | done                                                                                        |
+| 1    | the API refused, or something failed                                                        |
+| 2    | usage: unknown command, bad flag, missing project or environment, no terminal to confirm on |
+| 3    | a decision the data forces: conflicts, a stale base                                         |
+| 4    | no credential, or the credential was refused                                                |
+
+## In CI
+
+```yaml
+- run: npx quillet diff --json
+  env:
+    QUILLET_MANAGEMENT_KEY: ${{ secrets.QUILLET_MANAGEMENT_KEY }}
+```
+
+Nothing prompts when a flag or a variable says it, `--yes` stands in for every confirmation, and
+`diff` exiting 3 is the signal that a human has to look. A `cli` key with `content:read`,
+`content:write` and `content:publish` is enough for the whole sync workflow.
+
+## Two CMS prerequisites
+
+- **Personal access tokens** (CMS §10.1) are what `envs create` and `envs delete` need: the
+  management API refuses every owner-only route to an API key by design. With a CMS that has them,
+  `quillet login` stores one exactly like a key.
+- **The import route** (CMS §10.2) is what makes a full-fidelity restore possible. Until it ships,
+  `restore` is the lossy one described above; the archive format is frozen at version 1 so that
+  nothing taken today is thrown away.
+
+## Development
+
+```bash
+nvm use && npm install
+npm test                                          # unit and command tests; nothing touches the network
+npm run lint && npm run typecheck && npm run build
+npm run api:sync                                  # refresh openapi.json and the wire types from the CMS
+```
+
+The integration suite runs only when `QUILLET_SMOKE_URL`, `QUILLET_SMOKE_PROJECT`,
+`QUILLET_SMOKE_MANAGEMENT_KEY` and `QUILLET_SMOKE_RESTORE_ENV` are all set; without them it prints
+one line and skips.
+
+## License
+
+MIT
