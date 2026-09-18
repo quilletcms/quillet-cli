@@ -73,32 +73,37 @@ export const backup: CommandGroup = {
         // The target environment is the global --env; the archive's own is chosen from it.
         const env = ctx.env()
         const reader = await openReader(resolve(ctx.io.cwd, archive))
-        const plan = await planRestore(api, project, env, reader)
+        try {
+          const plan = await planRestore(api, project, env, reader)
 
-        const uploads = plan.assets.filter((asset) => asset.action === 'upload').length
-        const publishing = options.publish
-          ? plan.documents.filter((document) => document.published).length
-          : 0
-        const outline =
-          `${uploads} assets to upload, ${plan.assets.length - uploads} to reuse; ` +
-          `${plan.documents.length} documents to create or update; publish ${publishing}`
-        if (!ctx.flags.json) ctx.io.stdout(`${outline}\n${LOSSY}\n`)
-        if (options.dryRun) {
-          if (ctx.flags.json) ctx.out.json(plan)
-          return
+          const uploads = plan.assets.filter((asset) => asset.action === 'upload').length
+          const publishing = options.publish
+            ? plan.documents.filter((document) => document.published).length
+            : 0
+          const outline =
+            `${uploads} assets to upload, ${plan.assets.length - uploads} to reuse; ` +
+            `${plan.documents.length} documents to create or update; publish ${publishing}`
+          if (!ctx.flags.json) ctx.io.stdout(`${outline}\n${LOSSY}\n`)
+          if (options.dryRun) {
+            if (ctx.flags.json) ctx.out.json(plan)
+            return
+          }
+
+          await ctx.confirm(`Restore into ${project}/${env}?`)
+          const counts = await restore(api, ctx.io, project, env, reader, plan, {
+            publish: options.publish === true,
+            progress: (line) => ctx.out.progress(line),
+          })
+          ctx.out.done(
+            `Restored into ${project}/${env}: ${counts.created} created, ${counts.updated} updated, ` +
+              `${counts.unchanged} unchanged, ${plural(counts.uploaded, 'asset')} uploaded, ` +
+              `${counts.reused} reused, ${counts.published} published.`,
+            counts,
+          )
+        } finally {
+          // A .tgz was unpacked into a temporary directory: it does not outlive the command.
+          await reader.close()
         }
-
-        await ctx.confirm(`Restore into ${project}/${env}?`)
-        const counts = await restore(api, ctx.io, project, env, reader, plan, {
-          publish: options.publish === true,
-          progress: (line) => ctx.out.progress(line),
-        })
-        ctx.out.done(
-          `Restored into ${project}/${env}: ${counts.created} created, ${counts.updated} updated, ` +
-            `${counts.unchanged} unchanged, ${plural(counts.uploaded, 'asset')} uploaded, ` +
-            `${counts.reused} reused, ${counts.published} published.`,
-          counts,
-        )
       })
   },
 }

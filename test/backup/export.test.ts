@@ -11,7 +11,7 @@ import {
   type ArchivedDocument,
   type AssetView,
 } from '../../src/backup/archive.js'
-import { exportProject, type ExportOptions } from '../../src/backup/export.js'
+import { exportProject, pool, type ExportOptions } from '../../src/backup/export.js'
 import { fakeIo } from '../helpers/fake-io.js'
 import {
   ASSETS,
@@ -158,6 +158,25 @@ describe('exportProject', () => {
     expect(manifest.skipped).toEqual([])
     expect(await reader.json('keys.json')).toEqual([])
     expect(await reader.json('members.json')).toEqual([])
+  })
+
+  it('stops the walk on the first failure, with nothing left running', async () => {
+    const ran: number[] = []
+    let open = 0
+    const failed = pool([...Array(10).keys()], 2, async (item) => {
+      ran.push(item)
+      open += 1
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      open -= 1
+      if (item === 2) throw new CliError('item 3 could not be read')
+      return item
+    })
+    await expect(failed).rejects.toThrow('item 3 could not be read')
+    // Two were in flight when item 3 failed; nothing past them was ever started.
+    expect(ran).toContain(2)
+    expect(Math.max(...ran)).toBeLessThanOrEqual(3)
+    // The error surfaces only once nothing is still writing into the archive.
+    expect(open).toBe(0)
   })
 
   it('holds at most `concurrency` document reads open at once', async () => {

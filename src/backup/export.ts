@@ -55,7 +55,12 @@ export const keyPathSerializer: PathSerializer = (pathname, params) =>
       .join('/')
   })
 
-/** `fn` over `items`, never more than `limit` of them running (spec §8.2). */
+/**
+ * `fn` over `items`, never more than `limit` of them running (spec §8.2). The first
+ * failure stops the walk: no further item is started, and the ones already running are
+ * awaited before the error is thrown, so a caller never sees a failure while a write is
+ * still in flight against its archive.
+ */
 export async function pool<T, R>(
   items: T[],
   limit: number,
@@ -63,10 +68,20 @@ export async function pool<T, R>(
 ): Promise<R[]> {
   const results = new Array<R>(items.length)
   let next = 0
+  let failure: { error: unknown } | undefined
   const worker = async () => {
-    for (let i = next++; i < items.length; i = next++) results[i] = await fn(items[i])
+    for (let i = next++; i < items.length && !failure; i = next++) {
+      try {
+        results[i] = await fn(items[i])
+      } catch (error) {
+        failure ??= { error }
+        return
+      }
+    }
   }
+  // Every worker settles: the rejection is held and rethrown once none is running.
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker))
+  if (failure) throw failure.error
   return results
 }
 
