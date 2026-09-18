@@ -7,6 +7,7 @@ import type { DiffEntry, DiffReport } from './diff.js'
 import {
   contentHash,
   localFile,
+  metaState,
   normaliseMeta,
   readMeta,
   type DocType,
@@ -32,6 +33,16 @@ export interface PlannedUpsert {
   content: unknown
   meta: Meta | null
   baseHash?: string | null
+  /**
+   * Whether to send the sidecar as the document's *whole* metadata state, clearing
+   * values included, rather than only the fields it names.
+   *
+   * The API reads an absent field as "leave it as it is" on purpose, so that a CLI
+   * pushing bodies never wipes a title somebody set in the dashboard. That protection
+   * is exactly wrong once the sidecar itself has changed: a field the person deleted
+   * from it has to be cleared, and only a complete statement can say so.
+   */
+  fullMeta?: boolean
 }
 
 export interface PlannedDeletion {
@@ -76,6 +87,7 @@ function upsertOf(entry: DiffEntry, contentDir: string, force: boolean): Planned
     type: found.type,
     content,
     meta: readMeta(contentDir, entry.key, entry.locale),
+    ...(entry.metaChanged ? { fullMeta: true } : {}),
     // `--force` names no base at all, so the server takes whatever is here (spec §7.5);
     // otherwise the lock's head, or `null` for a document that must not exist yet.
     ...(force ? {} : { baseHash: entry.lock?.hash ?? null }),
@@ -163,16 +175,23 @@ const chunk = <T>(items: T[], size: number): T[][] => {
 
 function documentBody(u: PlannedUpsert) {
   const meta = u.meta ?? {}
+  // The sidecar changed, so it is the whole truth about this document's metadata:
+  // every field it no longer names is sent as the value that clears it.
+  const fields = u.fullMeta
+    ? metaState(u.meta)
+    : {
+        ...(meta.title !== undefined ? { title: meta.title } : {}),
+        ...(meta.order !== undefined ? { order: meta.order } : {}),
+        ...(meta.tags !== undefined ? { tags: meta.tags } : {}),
+        ...(meta.schema !== undefined ? { schema: meta.schema } : {}),
+        ...(meta.searchable !== undefined ? { searchable: meta.searchable } : {}),
+      }
   return {
     key: u.key,
     locale: u.locale,
     type: u.type,
     content: u.content,
-    ...(meta.title !== undefined ? { title: meta.title } : {}),
-    ...(meta.order !== undefined ? { order: meta.order } : {}),
-    ...(meta.tags !== undefined ? { tags: meta.tags } : {}),
-    ...(meta.schema !== undefined ? { schema: meta.schema } : {}),
-    ...(meta.searchable !== undefined ? { searchable: meta.searchable } : {}),
+    ...fields,
     ...(u.baseHash !== undefined ? { baseHash: u.baseHash } : {}),
   }
 }

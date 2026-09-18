@@ -124,8 +124,8 @@ describe('diff', () => {
     const shell = io(root, diffRoute([result('docs/intro', 'unchanged', { remoteVersion: 3 })]))
     expect(await run(['diff'], shell, [sync])).toBe(0)
     const warning = stderrOf(shell)
-    expect(warning).toContain('sidecar metadata differs from the lock for docs/intro (en-US)')
-    expect(warning).toContain('cannot be cleared on the server')
+    expect(warning).toContain('docs/intro (en-US): the sidecar changed')
+    expect(warning).toContain('a field removed from it is cleared on the server')
     // And the push that follows really sends it.
     const pushed = io(root, {
       ...diffRoute([result('docs/intro', 'unchanged', { remoteVersion: 3 })]),
@@ -261,6 +261,53 @@ describe('push', () => {
     })
     expect(await run(['push', '--publish'], shell, [sync])).toBe(0)
     expect(published).toEqual({ documents: [{ key: 'docs/hero', locale: 'en-US' }] })
+  })
+
+  it('says a metadata edit is staying put when the document has also moved remotely', async () => {
+    const root = repo({
+      files: {
+        'content/docs/intro.en-US.md': '# Hi',
+        'content/docs/intro.en-US.meta.json': '{"title":"New title"}',
+      },
+      lock: {
+        [lockKey('docs/intro', 'en-US')]: {
+          version: 3,
+          hash: contentHash('# Hi'),
+          meta: { title: 'Old title' },
+        },
+      },
+    })
+    const answer = diffRoute([result('docs/intro', 'remote-change', { remoteVersion: 4 })])
+    const shell = io(root, answer)
+    expect(await run(['diff'], shell, [sync])).toBe(0)
+    expect(stderrOf(shell)).toContain('pull and resolve it first')
+    // And `push` says the same thing rather than going quiet about it.
+    const pushed = io(root, {
+      ...answer,
+      [`POST ${BASE}/sync/bulk`]: (): Answer => [200, { results: [] }],
+    })
+    expect(await run(['push'], pushed, [sync])).toBe(0)
+    expect(stderrOf(pushed)).toContain('the sidecar changed, but the document is remote-change')
+  })
+
+  it('does not push a first sidecar on a document the lock has never seen', async () => {
+    const root = repo({
+      files: {
+        'content/docs/intro.en-US.md': '# Hi',
+        'content/docs/intro.en-US.meta.json': '{"title":"Mine"}',
+      },
+    })
+    const calls: string[] = []
+    const shell = io(root, {
+      ...diffRoute([result('docs/intro', 'unchanged', { remoteVersion: 3 })]),
+      [`POST ${BASE}/sync/bulk`]: (): Answer => {
+        calls.push('bulk')
+        return [200, { results: [] }]
+      },
+    })
+    expect(await run(['push'], shell, [sync])).toBe(0)
+    expect(calls).toEqual([])
+    expect(stderrOf(shell)).not.toContain('sidecar')
   })
 
   it('keeps the lock of the batches that landed when a later one is refused', async () => {

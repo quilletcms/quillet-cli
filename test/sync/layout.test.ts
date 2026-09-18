@@ -8,9 +8,12 @@ import {
   contentHash,
   inScope,
   metaPathFor,
+  metaState,
+  normaliseMeta,
   parsePath,
   pathFor,
   readBody,
+  readMeta,
   scanLocal,
   validPrefix,
   writeDoc,
@@ -286,6 +289,42 @@ describe('validPrefix', () => {
     expect(validPrefix('../')).toBe(false)
     expect(validPrefix('docs/_schemas/')).toBe(false)
     expect(validPrefix('_private/')).toBe(false)
+  })
+})
+
+describe('metaState and normaliseMeta', () => {
+  it('reads a sidecar as a complete statement, absent and null alike', () => {
+    expect(metaState(null)).toEqual({
+      title: null,
+      order: 0,
+      tags: [],
+      schema: null,
+      searchable: null,
+    })
+    expect(metaState({ title: null })).toEqual(metaState({}))
+    expect(metaState({ order: 2, tags: ['x'] })).toEqual({
+      title: null,
+      order: 2,
+      tags: ['x'],
+      schema: null,
+      searchable: null,
+    })
+    // `false` is a value, not a default: it is not the same as inheriting.
+    expect(metaState({ searchable: false }).searchable).toBe(false)
+  })
+
+  it('writes the shortest sidecar that says the same thing', () => {
+    expect(normaliseMeta({ title: null, order: 0, tags: [], schema: null })).toBeNull()
+    expect(normaliseMeta({ title: 'T', order: 0 })).toEqual({ title: 'T' })
+    expect(normaliseMeta({ searchable: false })).toEqual({ searchable: false })
+    expect(normaliseMeta(null)).toBeNull()
+  })
+
+  it('keeps an explicit null in a sidecar rather than dropping it while parsing', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    writeFileSync(join(dir, 'docs', 'a.en-US.meta.json'), '{"title":null,"order":2}')
+    expect(readMeta(dir, 'docs/a', 'en-US')).toEqual({ title: null, order: 2 })
   })
 })
 
