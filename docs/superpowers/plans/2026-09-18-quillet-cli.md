@@ -1558,6 +1558,8 @@ Test `test/exports.test.ts`: `run(['--help'], io)` exits 0 and the help lists ev
 
 ## Amendment 2026-09-19 (applied to the running lanes by message)
 
+Credentials: tokens only. No `register`, no password `login`; `quillet login` stores a token id and secret and nothing else (spec §4). The same holds for the MCP server later. Bootstrap of a fresh instance is a CMS-side concern.
+
 The CLI is the authoring surface an LLM will drive, so: keys follow the CMS grammar in full (segments `[a-z0-9][a-z0-9._-]*`, `_index` as a last segment, `_schemas/<name>`, `_singletons/<name>`) in every command and in the sync layout; lane B adds `schemas get|put|delete`, `content translations`, `content review` and `content work-queue`; lane C accepts the reserved shapes and dotted segments in `parsePath`/`pathFor`/`scanLocal`/`inScope`, pulls `_schemas/` by name and pushes them first. `src/config.ts`'s scope-prefix regex (`PREFIX`) refuses a leading underscore today — Task 7 widens it to accept `_schemas/` and `_singletons/` with a test.
 
 ## Self-review
