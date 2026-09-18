@@ -151,6 +151,20 @@ describe('plan', () => {
     )
     expect(p.upserts[0].fullMeta).toBe(true)
     expect(p.upserts[0].meta).toEqual({ order: 2 })
+    // The lock named no schema, so the upsert claims none either.
+    expect(p.upserts[0].lockSchema).toBeNull()
+
+    const bound = plan(
+      report([
+        entry('docs/intro', 'unchanged', {
+          metaChanged: true,
+          lock: { version: 3, hash: hash('a'), meta: { schema: 'hero', order: 2 } },
+        }),
+      ]),
+      dir,
+      { allowDelete: false, force: false },
+    )
+    expect(bound.upserts[0].lockSchema).toBe('hero')
   })
 
   it('leaves the metadata partial when only the body changed', () => {
@@ -285,7 +299,8 @@ describe('push', () => {
           title: 'Intro',
           order: 2,
           tags: ['a'],
-          schema: null,
+          // No `schema`: the sidecar's `null` is "nothing set", and a body push says
+          // nothing about a field it does not set.
           searchable: false,
           baseHash: hash('a'),
         },
@@ -354,11 +369,11 @@ describe('push', () => {
       locale: 'en-US',
       type: 'md',
       content: '# Hi',
-      // Everything the sidecar no longer names, at the value that clears it.
+      // Everything the sidecar no longer names, at the value that clears it —
+      // except `schema`, which neither the sidecar nor the lock ever named.
       title: null,
       order: 2,
       tags: [],
-      schema: null,
       searchable: null,
       baseHash: hash('a'),
     })
@@ -368,6 +383,86 @@ describe('push', () => {
       hash: contentHash('# Hi'),
       meta: { order: 2 },
     })
+  })
+
+  it('a body push never clears a field, whatever the sidecar spells out', async () => {
+    let sent: unknown
+    const { api } = client({
+      [BULK]: ({ body }): Answer => {
+        sent = body
+        return [
+          200,
+          { results: [{ key: 'docs/intro', locale: 'en-US', status: 'updated', version: 4 }] },
+        ]
+      },
+    })
+    await push(
+      api,
+      'acme',
+      'main',
+      scope,
+      planned({
+        upserts: [
+          {
+            key: 'docs/intro',
+            locale: 'en-US',
+            type: 'md',
+            content: '# Hi',
+            // A sidecar spelling its defaults out. The body moved, the sidecar did
+            // not, so none of this is a statement this push is entitled to make —
+            // forwarding it would wipe a title set in the dashboard.
+            meta: { title: null, order: 0, tags: [], schema: null, searchable: null },
+            baseHash: hash('a'),
+          },
+        ],
+      }),
+      {},
+    )
+    expect((sent as { documents: unknown[] }).documents[0]).toEqual({
+      key: 'docs/intro',
+      locale: 'en-US',
+      type: 'md',
+      content: '# Hi',
+      baseHash: hash('a'),
+    })
+  })
+
+  it('clears a schema only when the lock says this checkout named one', async () => {
+    let sent: unknown
+    const { api } = client({
+      [BULK]: ({ body }): Answer => {
+        sent = body
+        return [
+          200,
+          { results: [{ key: 'docs/intro', locale: 'en-US', status: 'updated', version: 4 }] },
+        ]
+      },
+    })
+    const upsert = {
+      key: 'docs/intro',
+      locale: 'en-US',
+      type: 'md' as const,
+      content: '# Hi',
+      meta: { order: 2 },
+      fullMeta: true,
+      baseHash: hash('a'),
+    }
+    await push(api, 'acme', 'main', scope, planned({ upserts: [{ ...upsert }] }), {})
+    // Nothing named a schema, so nothing is said about one: `schema: null` on a
+    // document the folder or its base binds is a 422 the CLI would have caused.
+    expect((sent as { documents: Record<string, unknown>[] }).documents[0]).not.toHaveProperty(
+      'schema',
+    )
+    await push(
+      api,
+      'acme',
+      'main',
+      scope,
+      planned({ upserts: [{ ...upsert, lockSchema: 'hero' }] }),
+      {},
+    )
+    // The sidecar let go of a schema the lock held: that is a person clearing it.
+    expect((sent as { documents: Record<string, unknown>[] }).documents[0].schema).toBeNull()
   })
 
   it('records an unchanged document too, because the server confirmed its version', async () => {
