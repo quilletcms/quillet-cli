@@ -90,6 +90,25 @@ describe('envs create', () => {
     expect(await run(['envs', 'create', 'staging', '--name', 'Staging'], io, [envs])).toBe(0)
     expect(api.calls[0].body).toEqual({ key: 'staging', name: 'Staging' })
   })
+  it('shows the API-key sentence and the personal-token line, exit 4', async () => {
+    const io = fakeIo({
+      env,
+      fetch: fakeApi({
+        'POST /api/v1/projects/acme/environments': () => [
+          403,
+          {
+            error: 'forbidden',
+            message: 'This needs the owner role, which an API key never has.',
+          },
+        ],
+      }).fetch,
+    })
+    expect(await run(['envs', 'create', 'staging'], io, [envs])).toBe(4)
+    expect(stderrOf(io)).toBe(
+      'This needs the owner role, which an API key never has.\nSign in with a personal token to do this.\n',
+    )
+    expect(stdoutOf(io)).toBe('')
+  })
 })
 
 describe('envs delete', () => {

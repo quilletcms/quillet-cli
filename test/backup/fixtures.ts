@@ -132,8 +132,6 @@ const versionView = (env: string, key: string, locale: string, number: number): 
 export interface FakeOptions {
   /** Answer the asset bytes with something that does not match the archived sha256. */
   corruptAsset?: string
-  /** Answer `keys` and `members` with a 403, as a `cli` key gets. */
-  ownerRoutes?: 'forbidden' | 'ok'
 }
 
 /**
@@ -150,16 +148,6 @@ export function backupFake(options: FakeOptions = {}) {
     await new Promise((resolve) => setTimeout(resolve, 1))
     open -= 1
   }
-  const forbidden = (what: string): Answer => [
-    403,
-    {
-      error: 'forbidden',
-      message: `This needs the owner role, which an API key never has (${what}).`,
-    },
-  ]
-  const ownerRoute = (what: string, body: unknown): Answer =>
-    options.ownerRoutes === 'ok' ? [200, body] : forbidden(what)
-
   const fake = fakeApi({
     'GET /api/v1/projects/acme/environments': () => [200, ENVIRONMENTS],
     'GET /api/v1/projects/acme/folders': () => [200, { items: FOLDERS }],
@@ -168,8 +156,6 @@ export function backupFake(options: FakeOptions = {}) {
       // Newest first, so the archive's index has to sort by id itself.
       { items: [ASSETS[1], ASSETS[0]], nextCursor: null, usage: { bytes: 28, quotaBytes: null } },
     ],
-    'GET /api/v1/projects/acme/keys': () => ownerRoute('keys', []),
-    'GET /api/v1/projects/acme/members': () => ownerRoute('members', []),
     'GET /api/v1/projects/acme': () => [200, PROJECT],
     'GET /api/v1/projects/acme/envs/*': async ({ url }) => {
       const [env, kind, ...rest] = url.pathname.split('/envs/')[1].split('/')

@@ -1,18 +1,12 @@
 import { must } from '../api/client.js'
-import { UsageError } from '../api/errors.js'
 import type { CommandGroup } from '../main.js'
 
-/** A comma-separated flag, written `en-US, fr-FR` or `en-US,fr-FR`. */
-const listOf = (value: string, flag: string): string[] => {
-  const items = value
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0)
-  if (items.length === 0) throw new UsageError(`${flag} needs at least one value.`)
-  return items
-}
-
-/** The projects the credential belongs to (spec §6). */
+/**
+ * The projects the credential belongs to (spec §6).
+ *
+ * Reading only: this tool operates the content of a project it is pointed at, and a
+ * project itself — like its members and its keys — is made on the dashboard.
+ */
 export const projects: CommandGroup = {
   register(program, ctx) {
     const group = program.command('projects').description('the projects you belong to')
@@ -41,32 +35,5 @@ export const projects: CommandGroup = {
         )
         ctx.out.show(view)
       })
-
-    group
-      .command('create')
-      .description('create a project; --env names its environment (personal token only)')
-      .argument('<slug>', 'the project slug')
-      .requiredOption('--name <name>', 'what the project is called')
-      .requiredOption('--locales <list>', 'the locales it is authored in, comma separated')
-      .option('--default-locale <locale>', 'the locale bodies are bound to; the first by default')
-      .action(
-        async (slug: string, opts: { name: string; locales: string; defaultLocale?: string }) => {
-          const locales = listOf(opts.locales, '--locales')
-          const view = must(
-            await ctx.api().POST('/api/v1/projects', {
-              body: {
-                slug,
-                name: opts.name,
-                locales,
-                defaultLocale: opts.defaultLocale ?? locales[0],
-                // `--env` is one of the global flags, so it is read where they are
-                // resolved; the project gets `main` when it was not given.
-                environments: [{ key: ctx.flags.env ?? 'main' }],
-              },
-            }),
-          )
-          ctx.out.done(`Created project ${slug}.`, view)
-        },
-      )
   },
 }
