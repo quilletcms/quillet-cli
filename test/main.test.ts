@@ -58,6 +58,15 @@ describe('run', () => {
     expect(stderrOf(io)).toBe('nope\n')
     const u = fakeIo({ env })
     expect(await run(['nope'], u, [ping])).toBe(2)
+    expect(stderrOf(u)).toContain("unknown command 'nope'")
+    const uj = fakeIo({ env })
+    expect(await run(['nope', '--json'], uj, [ping])).toBe(2)
+    expect(JSON.parse(stderrOf(uj))).toEqual({
+      error: 'usage',
+      message: "unknown command 'nope'",
+      fields: {},
+    })
+    expect(stdoutOf(uj)).toBe('')
     const noKey = fakeIo({ env: { ...env, QUILLET_MANAGEMENT_KEY: undefined } })
     expect(await run(['ping'], noKey, [ping])).toBe(4)
     expect(stderrOf(noKey)).toContain('quillet login for https://cms.test')
@@ -80,6 +89,16 @@ describe('run', () => {
     const headless = fakeIo({ env })
     expect(await run(['zap'], headless, [ping])).toBe(2)
     expect(stderrOf(headless)).toContain('--yes')
+  })
+  it('says so when a group reads the context while registering', async () => {
+    const early: CommandGroup = {
+      register(program, ctx) {
+        program.command('early').description(ctx.project())
+      },
+    }
+    await expect(run(['early'], fakeIo({ env }), [early])).rejects.toThrow(
+      /only there while a command runs/,
+    )
   })
   it('--verbose logs method, path and status to stderr and never a header', async () => {
     const io = fakeIo({
