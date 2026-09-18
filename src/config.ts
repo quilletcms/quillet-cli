@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { UsageError } from './api/errors.js'
 import type { Io } from './io.js'
+import { validPrefix } from './sync/layout.js'
 
 /** One folder of the CMS this repository manages, as the CMS design §7.1 defines it. */
 export interface SyncScope {
@@ -47,8 +48,6 @@ const SHARED_KEYS = ['apiUrl', 'project', 'env', 'locale'] as const
 const SDK_ONLY_KEYS = new Set(['assets', 'cache', 'refs', 'retry'])
 /** The API's own slug shape, for `project` and `env`. */
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
-/** A scope prefix is a folder path: one or more segments, each ending in `/`. */
-const PREFIX = /^([a-z0-9][a-z0-9_-]*\/)+$/
 /**
  * Variables the file may not read. A `${QUILLET_MANAGEMENT_KEY}` anywhere in the
  * file would copy a credential into a value that is printed in error messages,
@@ -120,7 +119,11 @@ function readSync(raw: unknown, file: string): SyncConfig {
   }
   const scopes = scope.map((entry, i) => {
     const e = entry as Record<string, unknown>
-    if (!e || typeof e.prefix !== 'string' || !PREFIX.test(e.prefix)) {
+    // One predicate for the whole tool: `init` refuses a prefix before it writes it
+    // and the loader refuses one after, so a repository can never hold a scope that
+    // only one of them accepts. It is the CMS's own key grammar, `_schemas/` and
+    // `_singletons/` included.
+    if (!e || typeof e.prefix !== 'string' || !validPrefix(e.prefix)) {
       throw new UsageError(
         `sync.scope[${i}].prefix in ${file} must be a folder path ending in /, like docs/`,
       )
