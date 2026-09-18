@@ -87,7 +87,16 @@ A `cli` key, minted on the dashboard's Keys page, is the credential. A personal 
 - Resolution: `--key` flag (`keyId:secret`, for one-off use), else `QUILLET_MANAGEMENT_KEY`, else the store entry for the API URL in force. None → exit 4 with `Run quillet login for https://…`.
 - The secret never appears in output, a log line, an error message or a URL. `api/errors.ts` redacts it from every envelope, as the SDK does.
 
-Why no password login: accounts that arrived through GitHub or Google have no password, and closed registration makes that the common case. Why no browser flow yet: it needs a CMS route and a dashboard screen; §10.1's personal tokens are the cheaper first step and serve CI equally.
+### 4.1 Bootstrapping a fresh instance
+
+The intended deployment is a CMS container with its own MongoDB and a documentation site beside it, all set up by Claude Code, with content deployed through this CLI (and, later, through an MCP server that wraps the same API; CI keeps using the CLI). On a fresh instance there is no account, no project and no credential, and none of the three can come from a key. Two commands close that gap without a browser, once the CMS has personal tokens (§10.1):
+
+- `quillet register --email <e> --name <n> --password-stdin [--api-url]` — `POST /auth/register`, allowed only where registration is open (the fresh-instance case; a closed instance answers the API's own refusal). Prints `Created account <e>.`
+- `quillet login --email <e> --password-stdin [--api-url] [--token-name <n>] [--expires <30d|90d|365d|never>]` — `POST /auth/login` for a session cookie, `POST /auth/tokens` with that cookie to mint a personal token (name defaults to `quillet-cli on <hostname>`, expiry to `90d`), stores the token as the credential for the API URL, then `POST /auth/logout`. The password is read from stdin only, never a flag. A CMS without `/auth/tokens` answers 404, which the command turns into `This Quillet has no personal tokens yet; create a cli key on the Keys page and run quillet login --key-id instead.`
+
+Password sign-in exists only for this path: an account automation created has a password; a person's everyday credential stays a key or a token minted on the Account page. From a stored token, `projects create`, `envs create`, `keys create`, `members add` and everything else work, so a pipeline can go from an empty container to a published site with this CLI alone.
+
+Why no browser flow: it needs a CMS route and a dashboard screen; personal tokens are the cheaper first step and serve automation equally.
 
 ## 5. The client, output, exit codes
 
@@ -125,7 +134,7 @@ Every command accepts the global flags `--api-url`, `--project`, `--env`, `--loc
 
 | Command | Route(s) | Notes |
 |---|---|---|
-| `login`, `logout`, `whoami` | `auth/me` | §4 |
+| `login`, `logout`, `whoami`, `register` | `auth/me`, `auth/login`, `auth/tokens`, `auth/register` | §4, §4.1 |
 | `projects list` | `GET /projects` | |
 | `projects show [slug]` | `GET /projects/:p` | defaults to the configured project |
 | `projects create <slug> --name --locales --default-locale [--env main]` | `POST /projects` | personal token only (§10.1) |
@@ -256,7 +265,7 @@ The management API refuses every owner-only route to a key by design (`OWNER_IS_
 |---|---|---|---|
 | Relationship to the SDK | Independent package, shared conventions | Depend on `@quillet/sdk`; a shared core package | Different API, credential and lifecycle; the real overlap is ~250 lines |
 | Command tree | `commander`, one file per group | oclif; a generated API mirror | Right size for ~40 commands; sync and backup are bespoke either way |
-| Credential | `cli` key via `login` store or `QUILLET_MANAGEMENT_KEY` | Password login; browser flow | OAuth accounts have no password; the variable already exists in the SDK's typegen |
+| Credential | `cli` key or personal token via `login` store or `QUILLET_MANAGEMENT_KEY`; password sign-in only to mint a token on a fresh instance | Password sessions as the everyday credential; browser flow | OAuth accounts have no password; automation's accounts do; the variable already exists in the SDK's typegen |
 | Config file | The SDK's `.quilletrc` plus a `sync` section | A CLI-only file | One file per site repo; the SDK ignores the section |
 | Owner routes | Ship the commands; require a personal token | Drop them; session login | Full control was the ask; tokens are the CMS change that makes it true |
 | Backup | Portable archive through the API | mongodump and bucket sync | Works anywhere with an API key; operators keep their own infrastructure backups |
