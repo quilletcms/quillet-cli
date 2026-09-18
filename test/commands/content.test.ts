@@ -358,3 +358,127 @@ describe('the key grammar', () => {
     expect(stderrOf(io)).toBe('')
   })
 })
+
+describe('content translations / review / work-queue', () => {
+  const translations = {
+    key: 'docs/intro',
+    defaultLocale: 'en-US',
+    locales: [
+      {
+        locale: 'en-US',
+        state: 'source',
+        fallbacks: [],
+        version: 5,
+        publishedVersion: 5,
+        review: null,
+      },
+      {
+        locale: 'de-DE',
+        state: 'partial',
+        fallbacks: ['en-US'],
+        version: 2,
+        publishedVersion: null,
+        review: {
+          needed: true,
+          reason: 'source-changed',
+          reviewedSourceVersion: 3,
+          reviewedVersion: 2,
+          reviewedBy: 'user:1',
+          reviewedAt: '2026-09-01T12:00:00.000Z',
+          sourceVersion: 5,
+        },
+      },
+    ],
+  }
+
+  it('translations prints one row per locale with its state and review', async () => {
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/translations/*': () => [200, translations],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'translations', 'docs/intro'], io, [content])).toBe(0)
+    expect(calls[0].path).toBe('/api/v1/projects/acme/envs/main/translations/docs/intro')
+    expect(stdoutOf(io)).toBe(
+      'LOCALE  STATUS   MISSING  REVIEW\n' +
+        'en-US   source\n' +
+        'de-DE   partial  en-US    source-changed\n',
+    )
+    const j = fakeIo({ env, fetch })
+    expect(await run(['content', 'translations', 'docs/intro', '--json'], j, [content])).toBe(0)
+    expect(JSON.parse(stdoutOf(j)).defaultLocale).toBe('en-US')
+    expect(stderrOf(j)).toBe('')
+  })
+  it('review sends both version numbers and says what it marked', async () => {
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/translations/*': () => [200, translations],
+      'POST /api/v1/projects/acme/envs/main/translations/*': () => [200, translations],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'review', 'docs/intro', '--locale', 'de-DE'], io, [content])).toBe(
+      0,
+    )
+    expect(calls[1].path).toBe('/api/v1/projects/acme/envs/main/translations/docs/intro/review')
+    expect(calls[1].body).toEqual({ sourceVersion: 5, version: 2 })
+    expect(stdoutOf(io)).toBe('Marked docs/intro (de-DE) as reviewed against source v5.\n')
+    const none = fakeIo({ env, fetch })
+    expect(await run(['content', 'review', 'docs/intro'], none, [content])).toBe(2)
+    expect(stderrOf(none)).toContain('--locale')
+  })
+  it('review passes a 409 straight through as exit 3', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/translations/*': () => [200, translations],
+      'POST /api/v1/projects/acme/envs/main/translations/*': () => [
+        409,
+        { error: 'conflict', message: 'The source has moved on.' },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'review', 'docs/intro', '--locale', 'de-DE'], io, [content])).toBe(
+      3,
+    )
+    expect(stderrOf(io)).toBe('The source has moved on.\n')
+  })
+  it('work-queue defaults to unpublished, pages, and stops at --limit', async () => {
+    const item = (key: string) => ({
+      key,
+      locale: 'en-US',
+      title: 'T',
+      type: 'md',
+      effectiveSchema: 'page',
+      version: 4,
+      publishedVersion: 3,
+      updatedAt: '2026-09-18T12:00:00.000Z',
+      state: 'source',
+      fallbacks: [],
+      review: null,
+    })
+    const pages = [
+      { view: 'unpublished', items: [item('docs/a')], nextCursor: 'c1', scanned: 1 },
+      { view: 'unpublished', items: [item('docs/b')], nextCursor: null, scanned: 1 },
+    ]
+    let n = 0
+    const views: (string | null)[] = []
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/work-queue': ({ url }) => {
+        views.push(url.searchParams.get('view'))
+        return [200, pages[n++]]
+      },
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'work-queue'], io, [content])).toBe(0)
+    expect(views).toEqual(['unpublished', 'unpublished'])
+    expect(stdoutOf(io)).toBe(
+      'KEY     LOCALE  TYPE  SCHEMA  V  PUBLISHED  UPDATED\n' +
+        'docs/a  en-US   md    page    4  3          2026-09-18T12:00:00Z\n' +
+        'docs/b  en-US   md    page    4  3          2026-09-18T12:00:00Z\n',
+    )
+    n = 0
+    const one = fakeIo({ env, fetch })
+    expect(
+      await run(['content', 'work-queue', '--view', 'needs-review', '--limit', '1'], one, [
+        content,
+      ]),
+    ).toBe(0)
+    expect(stdoutOf(one).split('\n')).toHaveLength(3)
+  })
+})
