@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { PathSerializer } from 'openapi-fetch'
 import { must, type Api } from '../api/client.js'
-import { AuthError, CliError } from '../api/errors.js'
+import { AuthError, CliError, UsageError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { Io } from '../io.js'
 import {
@@ -126,7 +126,8 @@ export async function exportProject(
   if (wanted) {
     const missing = wanted.filter((key) => !environments.some((e) => e.key === key))
     if (missing.length) {
-      throw new CliError(
+      // A flag naming an environment that is not there is a usage problem (spec §5.3).
+      throw new UsageError(
         `${project} has no environment ${missing.join(' or ')} — it has ${environments.map((e) => e.key).join(', ')}`,
       )
     }
