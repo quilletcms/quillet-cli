@@ -97,10 +97,10 @@ describe('quillet backup', () => {
     expect(await reader.list('envs/main/')).toEqual([])
   })
 
-  it('names an environment the project does not have, and exits 1', async () => {
+  it('names an environment the project does not have, and exits 2', async () => {
     const io = backingUp()
-    expect(await run(['backup', '--envs', 'main,nope'], io, [backup])).toBe(1)
-    expect(stderrOf(io)).toContain('nope')
+    expect(await run(['backup', '--envs', 'main,nope'], io, [backup])).toBe(2)
+    expect(stderrOf(io)).toContain('has no environment nope — it has main, staging')
   })
 })
 

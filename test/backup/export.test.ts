@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
-import { CliError } from '../../src/api/errors.js'
+import { CliError, UsageError } from '../../src/api/errors.js'
 import {
   documentPath,
   openReader,
@@ -148,8 +148,9 @@ describe('exportProject', () => {
     expect(await reader.list('envs/staging/')).toHaveLength(6)
   })
 
-  it('names an environment the project does not have', async () => {
-    await expect(walk(backupFake(), { envs: ['nope'] })).rejects.toThrow(/nope/)
+  it('names an environment the project does not have, as a usage problem', async () => {
+    await expect(walk(backupFake(), { envs: ['nope'] })).rejects.toThrow(UsageError)
+    await expect(walk(backupFake(), { envs: ['nope'] })).rejects.toThrow(/it has main, staging/)
   })
 
   it('keeps keys.json and members.json when the credential may read them', async () => {
