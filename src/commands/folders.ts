@@ -28,15 +28,15 @@ function pathOf(folders: Folder[], id: string): string {
 /** An id passes through; a name path is walked segment by segment against the listing. */
 function resolveIn(folders: Folder[], idOrPath: string): string {
   if (folders.some((folder) => folder.id === idOrPath)) return idOrPath
-  const segments = idOrPath.split('/').filter((segment) => segment.length > 0)
-  if (segments.length === 0) throw new UsageError('A folder id or a /-separated path is needed.')
-  let parentId: string | null = null
-  for (const segment of segments) {
-    const hit = folders.find((folder) => folder.parentId === parentId && folder.name === segment)
-    if (!hit) throw new UsageError(`No folder named "${segment}" in "${idOrPath}".`)
-    parentId = hit.id
+  let at: Folder | undefined
+  for (const segment of idOrPath.split('/').filter((segment) => segment.length > 0)) {
+    const parentId = at ? at.id : null
+    at = folders.find((folder) => folder.parentId === parentId && folder.name === segment)
+    if (!at) throw new UsageError(`No folder named "${segment}" in "${idOrPath}".`)
   }
-  return parentId as string
+  // Nothing was walked, so the value held no segment at all.
+  if (!at) throw new UsageError('A folder id or a /-separated path is needed.')
+  return at.id
 }
 
 /**
