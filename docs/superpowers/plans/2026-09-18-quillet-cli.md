@@ -1562,6 +1562,14 @@ Credentials: tokens only. No `register`, no password `login`; `quillet login` st
 
 The CLI is the authoring surface an LLM will drive, so: keys follow the CMS grammar in full (segments `[a-z0-9][a-z0-9._-]*`, `_index` as a last segment, `_schemas/<name>`, `_singletons/<name>`) in every command and in the sync layout; lane B adds `schemas get|put|delete`, `content translations`, `content review` and `content work-queue`; lane C accepts the reserved shapes and dotted segments in `parsePath`/`pathFor`/`scanLocal`/`inScope`, pulls `_schemas/` by name and pushes them first. `src/config.ts`'s scope-prefix regex (`PREFIX`) refuses a leading underscore today — Task 7 widens it to accept `_schemas/` and `_singletons/` with a test.
 
+### Task 8 (after the CMS import route merges): full-fidelity `restore`
+
+Runs on `feat/cli` after Task 7 and after `quillet-cms` has merged the import route. `npm run api:sync -- <cms>/openapi.json` first; commit `openapi.json` and `src/api/schema.ts`. Spec §8.3 is the requirement. Files: create `src/backup/import.ts` (`stage`, `uploadNeeded`, `commit`, `abort`, `hasImportRoute`), modify `src/commands/backup.ts` (full fidelity default, `--as-drafts` selects the lossy path, `--dry-run` stages and aborts, 207 → exit 3), `src/backup/restore.ts` (lossy entry renamed `restoreAsDrafts`), tests `test/backup/import.test.ts`, `test/commands/backup.test.ts`, the integration suite (full restore into `$RESTORE_ENV`, then compare `content versions` numbers and `assets list` ids), README.
+
+## Amendments 2026-09-19, second set
+
+Tokens only (no register, no password login); no API-key management; no project creation or member administration (`projects create`, `keys *`, `members *` removed; backups export neither); restore is full fidelity through the import route with `--as-drafts` as the fallback; `content restore <key> <version>` positional; `backup --envs`. Task 7 applied the code side; the spec carries the wording.
+
 ## Self-review
 
 **Spec coverage.** §2 package and `run(argv, io)`: Tasks 1, 2, 7. §3 config with the `sync` section: Task 2. §4 credentials and `login`: Tasks 2, 3. §5 client, output, exit codes, confirmation: Tasks 1, 2 (`Printer`, `Context.confirm`). §6 every row: Tasks 3 and 4 (tables), 5 (`init`…`status`), 6 (`backup`, `restore`). §7 sync: Task 5, with the hash rule pinned against the CMS. §8 backup format, export walk, lossy restore: Task 6. §9 repo, tests, integration, CI: Tasks 1 and 7. §10 the CMS follow-ups: named in the README (Task 7) and the personal-token hint in `Printer.error` (Task 3).
