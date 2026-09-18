@@ -1,0 +1,400 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createApi } from '../../src/api/client.js'
+import { DecisionError } from '../../src/api/errors.js'
+import type { DiffEntry, DiffReport, Verdict } from '../../src/sync/diff.js'
+import { contentHash } from '../../src/sync/layout.js'
+import { lockKey, type Lock } from '../../src/sync/lock.js'
+import { plan, push, type PushPlan } from '../../src/sync/push.js'
+import { fakeApi, type Route } from '../helpers/fake-api.js'
+
+const BULK = 'POST /api/v1/projects/acme/envs/main/sync/bulk'
+const scope = [{ prefix: 'docs/' }]
+const hash = (n: string) => n.repeat(64).slice(0, 64)
+
+const entry = (key: string, status: Verdict, over: Partial<DiffEntry> = {}): DiffEntry => ({
+  key,
+  locale: 'en-US',
+  status,
+  localHash: null,
+  remoteVersion: null,
+  remoteHash: null,
+  lock: null,
+  ...over,
+})
+
+const report = (entries: DiffEntry[]): DiffReport => ({
+  entries,
+  ignored: [],
+  counts: {
+    unchanged: 0,
+    'local-change': 0,
+    'remote-change': 0,
+    conflict: 0,
+    'new-local': 0,
+    'missing-local': 0,
+  },
+})
+
+function workingCopy() {
+  const dir = join(mkdtempSync(join(tmpdir(), 'quillet-push-')), 'content')
+  mkdirSync(join(dir, 'docs'), { recursive: true })
+  writeFileSync(join(dir, 'docs', 'intro.en-US.md'), '# Hi')
+  writeFileSync(join(dir, 'docs', 'intro.en-US.meta.json'), '{"title":"Intro","order":2}')
+  writeFileSync(join(dir, 'docs', 'hero.en-US.json'), '{"title":"T"}')
+  return dir
+}
+
+const client = (routes: Record<string, Route>) => {
+  const fake = fakeApi(routes)
+  return {
+    api: createApi({
+      apiUrl: 'https://cms.test',
+      credential: { keyId: 'qk_test', secret: 'qs_test_secret' },
+      fetch: fake.fetch,
+      version: '0.1.0',
+    }),
+    calls: fake.calls,
+  }
+}
+
+describe('plan', () => {
+  it('maps every verdict the way the CMS design table says', () => {
+    const dir = workingCopy()
+    const entries = [
+      entry('docs/intro', 'local-change', { lock: { version: 3, hash: hash('a') } }),
+      entry('docs/hero', 'new-local'),
+      entry('docs/gone', 'missing-local', { lock: { version: 2, hash: hash('b') } }),
+      entry('docs/clash', 'conflict', { lock: { version: 1, hash: hash('c') } }),
+      entry('docs/theirs', 'remote-change'),
+      entry('docs/same', 'unchanged'),
+    ]
+    const p = plan(report(entries), dir, { allowDelete: false, force: false })
+    expect(p.upserts).toEqual([
+      {
+        key: 'docs/hero',
+        locale: 'en-US',
+        type: 'json',
+        content: { title: 'T' },
+        meta: null,
+        baseHash: null,
+      },
+      {
+        key: 'docs/intro',
+        locale: 'en-US',
+        type: 'md',
+        content: '# Hi',
+        meta: { title: 'Intro', order: 2 },
+        baseHash: hash('a'),
+      },
+    ])
+    // Without --allow-delete a document gone from the working copy is left alone.
+    expect(p.deletions).toEqual([])
+    expect(p.conflicts.map((e) => e.key)).toEqual(['docs/clash'])
+    expect(p.skipped.map((e) => e.key).sort()).toEqual(['docs/gone', 'docs/same', 'docs/theirs'])
+  })
+
+  it('turns missing-local into a deletion under --allow-delete', () => {
+    const dir = workingCopy()
+    const entries = [entry('docs/gone', 'missing-local', { lock: { version: 2, hash: hash('b') } })]
+    const p = plan(report(entries), dir, { allowDelete: true, force: false })
+    expect(p.deletions).toEqual([{ key: 'docs/gone', locale: 'en-US', baseHash: hash('b') }])
+    expect(p.skipped).toEqual([])
+  })
+
+  it('under --force takes the conflict as an upsert and names no base at all', () => {
+    const dir = workingCopy()
+    const entries = [
+      entry('docs/intro', 'conflict', { lock: { version: 1, hash: hash('c') } }),
+      entry('docs/hero', 'local-change', { lock: { version: 4, hash: hash('d') } }),
+      entry('docs/gone', 'missing-local', { lock: { version: 2, hash: hash('b') } }),
+    ]
+    const p = plan(report(entries), dir, { allowDelete: true, force: true })
+    expect(p.conflicts).toEqual([])
+    expect(p.upserts.map((u) => [u.key, u.baseHash])).toEqual([
+      ['docs/hero', null],
+      ['docs/intro', null],
+    ])
+    expect(p.deletions).toEqual([{ key: 'docs/gone', locale: 'en-US', baseHash: null }])
+  })
+
+  it('refuses a document the working copy does not actually hold', () => {
+    const dir = workingCopy()
+    expect(() =>
+      plan(report([entry('docs/ghost', 'new-local')]), dir, {
+        allowDelete: false,
+        force: false,
+      }),
+    ).toThrow('docs/ghost')
+  })
+})
+
+describe('push', () => {
+  const planned = (over: Partial<PushPlan> = {}): PushPlan => ({
+    upserts: [],
+    deletions: [],
+    conflicts: [],
+    skipped: [],
+    ...over,
+  })
+
+  it('refuses a plan with conflicts before it asks the API anything', async () => {
+    const { api, calls } = client({ [BULK]: () => [200, { results: [] }] })
+    const conflicts = [
+      entry('docs/clash', 'conflict', { remoteVersion: 7 }),
+      entry('docs/other', 'conflict', { remoteVersion: 2 }),
+    ]
+    await expect(push(api, 'acme', 'main', scope, planned({ conflicts }), {})).rejects.toThrow(
+      DecisionError,
+    )
+    await expect(push(api, 'acme', 'main', scope, planned({ conflicts }), {})).rejects.toThrow(
+      /docs\/clash \(en-US\): server is at v7/,
+    )
+    expect(calls).toEqual([])
+  })
+
+  it('sends upserts and deletions in the bulk shape and writes the lock from the answer', async () => {
+    const { api, calls } = client({
+      [BULK]: () => [
+        200,
+        {
+          results: [
+            { key: 'docs/intro', locale: 'en-US', status: 'updated', version: 4 },
+            { key: 'docs/hero', locale: 'en-US', status: 'created', version: 1 },
+            { key: 'docs/gone', locale: 'en-US', status: 'deleted', version: null },
+            { key: 'docs/never', locale: 'en-US', status: 'not-found', version: null },
+          ],
+        },
+      ],
+    })
+    const before: Lock = {
+      [lockKey('docs/intro', 'en-US')]: { version: 3, hash: hash('a') },
+      [lockKey('docs/gone', 'en-US')]: { version: 2, hash: hash('b') },
+      [lockKey('docs/never', 'en-US')]: { version: 9, hash: hash('e') },
+    }
+    const outcome = await push(
+      api,
+      'acme',
+      'main',
+      scope,
+      planned({
+        upserts: [
+          {
+            key: 'docs/intro',
+            locale: 'en-US',
+            type: 'md',
+            content: '# Hi',
+            meta: { title: 'Intro', order: 2, tags: ['a'], schema: null, searchable: false },
+            baseHash: hash('a'),
+          },
+          {
+            key: 'docs/hero',
+            locale: 'en-US',
+            type: 'json',
+            content: { title: 'T' },
+            meta: null,
+            baseHash: null,
+          },
+        ],
+        deletions: [
+          { key: 'docs/gone', locale: 'en-US', baseHash: hash('b') },
+          { key: 'docs/never', locale: 'en-US', baseHash: null },
+        ],
+      }),
+      before,
+    )
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].body).toEqual({
+      scope,
+      documents: [
+        {
+          key: 'docs/intro',
+          locale: 'en-US',
+          type: 'md',
+          content: '# Hi',
+          title: 'Intro',
+          order: 2,
+          tags: ['a'],
+          schema: null,
+          searchable: false,
+          baseHash: hash('a'),
+        },
+        { key: 'docs/hero', locale: 'en-US', type: 'json', content: { title: 'T' } },
+      ],
+      deletions: [
+        { key: 'docs/gone', locale: 'en-US', baseHash: hash('b') },
+        { key: 'docs/never', locale: 'en-US' },
+      ],
+    })
+    expect(outcome.results).toHaveLength(4)
+    expect(outcome.lock).toEqual({
+      [lockKey('docs/intro', 'en-US')]: { version: 4, hash: contentHash('# Hi') },
+      [lockKey('docs/hero', 'en-US')]: { version: 1, hash: contentHash({ title: 'T' }) },
+    })
+    // The lock handed in is never mutated: the caller writes the one that comes back.
+    expect(Object.keys(before)).toHaveLength(3)
+  })
+
+  it('records an unchanged document too, because the server confirmed its version', async () => {
+    const { api } = client({
+      [BULK]: () => [
+        200,
+        { results: [{ key: 'docs/hero', locale: 'en-US', status: 'unchanged', version: 6 }] },
+      ],
+    })
+    const outcome = await push(
+      api,
+      'acme',
+      'main',
+      scope,
+      planned({
+        upserts: [
+          {
+            key: 'docs/hero',
+            locale: 'en-US',
+            type: 'json',
+            content: { title: 'T' },
+            meta: null,
+            baseHash: null,
+          },
+        ],
+      }),
+      {},
+    )
+    expect(outcome.lock).toEqual({
+      [lockKey('docs/hero', 'en-US')]: { version: 6, hash: contentHash({ title: 'T' }) },
+    })
+  })
+
+  it('splits 501 documents into two requests of at most 500', async () => {
+    const bodies: unknown[] = []
+    const { api } = client({
+      [BULK]: ({ body }) => {
+        bodies.push(body)
+        const sent = body as { documents?: { key: string }[] }
+        return [
+          200,
+          {
+            results: (sent.documents ?? []).map((d, i) => ({
+              key: d.key,
+              locale: 'en-US',
+              status: 'created',
+              version: i + 1,
+            })),
+          },
+        ]
+      },
+    })
+    const upserts = Array.from({ length: 501 }, (_, i) => ({
+      key: `docs/d${i}`,
+      locale: 'en-US',
+      type: 'json' as const,
+      content: { n: i },
+      meta: null,
+      baseHash: null,
+    }))
+    const outcome = await push(api, 'acme', 'main', scope, planned({ upserts }), {})
+    expect(bodies).toHaveLength(2)
+    expect((bodies[0] as { documents: unknown[] }).documents).toHaveLength(500)
+    expect((bodies[1] as { documents: unknown[] }).documents).toHaveLength(1)
+    expect(Object.keys(outcome.lock)).toHaveLength(501)
+  })
+
+  it('sends _schemas documents in their own first batch, before the bodies bound to them', async () => {
+    const bodies: { documents?: { key: string }[]; deletions?: { key: string }[] }[] = []
+    const { api } = client({
+      [BULK]: ({ body }) => {
+        const sent = body as { documents?: { key: string }[]; deletions?: { key: string }[] }
+        bodies.push(sent)
+        return [
+          200,
+          {
+            results: [
+              ...(sent.documents ?? []).map((d) => ({
+                key: d.key,
+                locale: 'en-US',
+                status: 'created',
+                version: 1,
+              })),
+              ...(sent.deletions ?? []).map((d) => ({
+                key: d.key,
+                locale: 'en-US',
+                status: 'deleted',
+                version: null,
+              })),
+            ],
+          },
+        ]
+      },
+    })
+    const upsert = (key: string) => ({
+      key,
+      locale: 'en-US',
+      type: 'json' as const,
+      content: { k: key },
+      meta: null,
+      baseHash: null,
+    })
+    await push(
+      api,
+      'acme',
+      'main',
+      scope,
+      planned({
+        upserts: [upsert('docs/intro'), upsert('_schemas/hero'), upsert('_singletons/settings')],
+        deletions: [{ key: 'docs/gone', locale: 'en-US', baseHash: null }],
+      }),
+      {},
+    )
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0].documents?.map((d) => d.key)).toEqual(['_schemas/hero'])
+    expect(bodies[0].deletions ?? []).toEqual([])
+    expect(bodies[1].documents?.map((d) => d.key)).toEqual(['docs/intro', '_singletons/settings'])
+    expect(bodies[1].deletions?.map((d) => d.key)).toEqual(['docs/gone'])
+  })
+
+  it('turns a 409 base_mismatch into a decision and leaves the lock untouched', async () => {
+    const { api } = client({
+      [BULK]: () => [
+        409,
+        {
+          error: 'base_mismatch',
+          message: 'The server has moved past the base you named.',
+          conflicts: [
+            { key: 'docs/intro', locale: 'en-US', remoteVersion: 9, remoteHash: hash('f') },
+            { key: 'docs/hero', locale: 'de-DE', remoteVersion: null, remoteHash: null },
+          ],
+        },
+      ],
+    })
+    const before: Lock = { [lockKey('docs/intro', 'en-US')]: { version: 3, hash: hash('a') } }
+    const failed = push(
+      api,
+      'acme',
+      'main',
+      scope,
+      planned({
+        upserts: [
+          {
+            key: 'docs/intro',
+            locale: 'en-US',
+            type: 'md',
+            content: '# Hi',
+            meta: null,
+            baseHash: hash('a'),
+          },
+        ],
+      }),
+      before,
+    )
+    const error = await failed.catch((e: unknown) => e as DecisionError)
+    expect(error).toBeInstanceOf(DecisionError)
+    expect((error as DecisionError).exitCode).toBe(3)
+    expect((error as DecisionError).message).toContain('docs/intro (en-US): server is at v9')
+    expect((error as DecisionError).message).toContain('docs/hero (de-DE): server is at no version')
+    expect(before).toEqual({ [lockKey('docs/intro', 'en-US')]: { version: 3, hash: hash('a') } })
+  })
+})
