@@ -1,0 +1,174 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  canonical,
+  contentHash,
+  inScope,
+  metaPathFor,
+  parsePath,
+  pathFor,
+  readBody,
+  scanLocal,
+  writeDoc,
+} from '../../src/sync/layout.js'
+
+describe('paths', () => {
+  it('maps key, locale and type to a file and back', () => {
+    expect(pathFor('content', 'docs/guides/start', 'en-US', 'md')).toBe(
+      join('content', 'docs', 'guides', 'start.en-US.md'),
+    )
+    expect(pathFor('content', 'landing/hero', 'de-DE', 'json')).toBe(
+      join('content', 'landing', 'hero.de-DE.json'),
+    )
+    expect(pathFor('content', 'notes', 'en-US', 'text')).toBe(join('content', 'notes.en-US.txt'))
+    expect(pathFor('content', 'docs/_index', 'en-US', 'json')).toBe(
+      join('content', 'docs', '_index.en-US.json'),
+    )
+    expect(metaPathFor('content', 'docs/intro', 'en-US')).toBe(
+      join('content', 'docs', 'intro.en-US.meta.json'),
+    )
+    expect(parsePath('content', join('content', 'docs', 'guides', 'start.en-US.md'))).toEqual({
+      key: 'docs/guides/start',
+      locale: 'en-US',
+      type: 'md',
+    })
+    expect(parsePath('content', join('content', 'notes.en-US.txt'))).toEqual({
+      key: 'notes',
+      locale: 'en-US',
+      type: 'text',
+    })
+    // `_index` is a folder's own settings document, so it is a document like any other.
+    expect(parsePath('content', join('content', 'docs', '_index.en-US.json'))).toEqual({
+      key: 'docs/_index',
+      locale: 'en-US',
+      type: 'json',
+    })
+    expect(parsePath('content', join('content', 'docs', 'intro.en-US.meta.json'))).toBeNull()
+    expect(parsePath('content', join('content', 'README'))).toBeNull()
+    expect(parsePath('content', join('content', 'docs', 'Bad Name.en-US.md'))).toBeNull()
+    // A locale is always a language and a region (the CMS's catalogue), never a bare language.
+    expect(parsePath('content', join('content', 'docs', 'intro.en.md'))).toBeNull()
+    expect(parsePath('content', join('content', 'docs', 'intro.en-US.yaml'))).toBeNull()
+    // `_index` only as the last segment, and nothing else may carry a leading underscore.
+    expect(parsePath('content', join('content', '_index', 'intro.en-US.md'))).toBeNull()
+    expect(parsePath('content', join('content', '_private', 'intro.en-US.md'))).toBeNull()
+    expect(parsePath('content', join('content', '_singletons', 'settings.en-US.json'))).toEqual({
+      key: '_singletons/settings',
+      locale: 'en-US',
+      type: 'json',
+    })
+    // Outside the content directory entirely.
+    expect(parsePath('content', join('elsewhere', 'docs', 'intro.en-US.md'))).toBeNull()
+  })
+})
+
+describe('inScope', () => {
+  it('honours prefixes and locale narrowing', () => {
+    const scope = [{ prefix: 'docs/' }, { prefix: 'landing/', locales: ['en-US'] }]
+    expect(inScope('docs/intro', 'de-DE', scope)).toBe(true)
+    expect(inScope('landing/hero', 'en-US', scope)).toBe(true)
+    expect(inScope('landing/hero', 'de-DE', scope)).toBe(false)
+    expect(inScope('blog/post', 'en-US', scope)).toBe(false)
+    expect(inScope('docs', 'en-US', scope)).toBe(false)
+  })
+})
+
+describe('scan, read, write', () => {
+  it('scans the content dir into sorted docs and reports strays', () => {
+    const root = mkdtempSync(join(tmpdir(), 'quillet-layout-'))
+    const dir = join(root, 'content')
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    mkdirSync(join(dir, 'blog'), { recursive: true })
+    writeFileSync(join(dir, 'docs', 'intro.en-US.md'), '# Hi')
+    writeFileSync(join(dir, 'docs', 'intro.en-US.meta.json'), '{"title":"Intro","order":2}')
+    writeFileSync(join(dir, 'docs', 'a.en-US.json'), '{"b":1,"a":[1,2]}')
+    writeFileSync(join(dir, 'blog', 'p.en-US.md'), 'x')
+    writeFileSync(join(dir, 'notes.txt'), 'x')
+    const { docs, ignored } = scanLocal(dir, [{ prefix: 'docs/' }])
+    expect(docs.map((d) => [d.key, d.locale, d.type, d.metaPath !== null])).toEqual([
+      ['docs/a', 'en-US', 'json', false],
+      ['docs/intro', 'en-US', 'md', true],
+    ])
+    expect(ignored.map((p) => p.replace(dir + '/', ''))).toEqual(['blog/p.en-US.md', 'notes.txt'])
+    expect(readBody(docs[0])).toEqual({ b: 1, a: [1, 2] })
+    expect(readBody(docs[1])).toBe('# Hi')
+    const written = writeDoc(dir, 'docs/new', 'de-DE', 'json', { z: 1 }, { title: 'N' })
+    expect(written).toBe(join(dir, 'docs', 'new.de-DE.json'))
+    expect(scanLocal(dir, [{ prefix: 'docs/' }]).docs.map((d) => d.key)).toEqual([
+      'docs/a',
+      'docs/intro',
+      'docs/new',
+    ])
+  })
+
+  it('reports a meta sidecar with no document of its own as a stray', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    writeFileSync(join(dir, 'docs', 'orphan.en-US.meta.json'), '{"title":"Nobody"}')
+    const { docs, ignored } = scanLocal(dir, [{ prefix: 'docs/' }])
+    expect(docs).toEqual([])
+    expect(ignored).toEqual([join(dir, 'docs', 'orphan.en-US.meta.json')])
+  })
+
+  it('reports a document outside the scope locales as ignored', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    mkdirSync(join(dir, 'landing'), { recursive: true })
+    writeFileSync(join(dir, 'landing', 'hero.en-US.json'), '{}')
+    writeFileSync(join(dir, 'landing', 'hero.de-DE.json'), '{}')
+    writeFileSync(join(dir, 'landing', 'hero.de-DE.meta.json'), '{"title":"Held"}')
+    const { docs, ignored } = scanLocal(dir, [{ prefix: 'landing/', locales: ['en-US'] }])
+    expect(docs.map((d) => d.locale)).toEqual(['en-US'])
+    expect(ignored).toEqual([
+      join(dir, 'landing', 'hero.de-DE.json'),
+      join(dir, 'landing', 'hero.de-DE.meta.json'),
+    ])
+  })
+
+  it('answers an empty scan for a content dir that does not exist', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'nothing')
+    expect(scanLocal(dir, [{ prefix: 'docs/' }])).toEqual({ docs: [], ignored: [] })
+  })
+
+  it('writes json indented, md as-is, and adds or removes the sidecar', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    const json = writeDoc(dir, 'docs/a', 'en-US', 'json', { b: 1 }, { title: 'A', order: 3 })
+    expect(readFileSync(json, 'utf8')).toBe('{\n  "b": 1\n}\n')
+    expect(JSON.parse(readFileSync(metaPathFor(dir, 'docs/a', 'en-US'), 'utf8'))).toEqual({
+      order: 3,
+      title: 'A',
+    })
+    const md = writeDoc(dir, 'docs/b', 'en-US', 'md', '# Hi', null)
+    expect(readFileSync(md, 'utf8')).toBe('# Hi')
+    expect(existsSync(metaPathFor(dir, 'docs/b', 'en-US'))).toBe(false)
+    // Meta that says nothing removes the sidecar rather than leaving an empty one behind.
+    writeDoc(dir, 'docs/a', 'en-US', 'json', { b: 2 }, { title: null, tags: [] })
+    expect(existsSync(metaPathFor(dir, 'docs/a', 'en-US'))).toBe(false)
+  })
+
+  it('reads a document whose body is not valid JSON as a CliError naming the file', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    const path = join(dir, 'docs', 'bad.en-US.json')
+    writeFileSync(path, '{ nope')
+    const [doc] = scanLocal(dir, [{ prefix: 'docs/' }]).docs
+    expect(() => readBody(doc)).toThrow(path)
+  })
+})
+
+describe('canonical and contentHash', () => {
+  it('matches the CMS rule: sorted object keys, ordered arrays, undefined token', () => {
+    expect(canonical({ b: 1, a: [2, { d: 1, c: 2 }] })).toBe('{"a":[2,{"c":2,"d":1}],"b":1}')
+    expect(canonical(undefined)).toBe('undefined')
+    expect(canonical('undefined')).toBe('"undefined"')
+    expect(canonical(null)).toBe('null')
+    // Pinned digests, computed once with the CMS's own content-hash.ts:
+    expect(contentHash('# Hi')).toBe(
+      'e3269d4be7fad6715a9e6c042de92d0d42e3f368732d3eed0f7920c8529026c3',
+    )
+    expect(contentHash({ title: 'T' })).toBe(
+      '6d05dcd7395808f66309c9411db93fdc57fb861efc95938239e2459de048f547',
+    )
+  })
+})

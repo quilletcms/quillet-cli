@@ -1,0 +1,271 @@
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { CliError } from '../api/errors.js'
+import type { SyncScope } from '../config.js'
+
+export type DocType = 'json' | 'md' | 'text'
+
+/** One document found in the working copy, with the sidecar that carries its metadata. */
+export interface LocalDoc {
+  key: string
+  locale: string
+  type: DocType
+  path: string
+  metaPath: string | null
+}
+
+/**
+ * What the sidecar holds: everything about a document that is not its body, so a
+ * Markdown file stays valid Markdown and a JSON file stays the body (spec §7.2).
+ */
+export interface Meta {
+  title?: string | null
+  order?: number
+  tags?: string[]
+  schema?: string | null
+  searchable?: boolean | null
+}
+
+/** The order the sidecar's keys are written in, so a diff of one reads. */
+const META_KEYS = ['title', 'order', 'tags', 'schema', 'searchable'] as const
+
+const EXT: Record<DocType, string> = { json: 'json', md: 'md', text: 'txt' }
+const TYPE_BY_EXT: Record<string, DocType> = { json: 'json', md: 'md', txt: 'text' }
+
+/**
+ * A key segment, as the CMS's `documents/key.util.ts` defines it: lowercase
+ * alphanumerics, dots, dashes and underscores, starting with an alphanumeric.
+ */
+const SEGMENT = /^[a-z0-9][a-z0-9._-]*$/
+const INDEX_SEGMENT = '_index'
+/** The two reserved folders that are the holes in `SEGMENT`'s leading-underscore rule. */
+const ROOT_FOLDERS = new Set(['_schemas', '_singletons'])
+const MAX_KEY_LENGTH = 512
+const MAX_KEY_DEPTH = 16
+
+/**
+ * A locale tag as the CMS's catalogue writes one: always a language *and* a
+ * region — `en-US`, `uk-UA`, `es-419` — never a bare language.
+ */
+const LOCALE = /^[a-z]{2,3}-(?:[A-Z]{2}|\d{3})$/
+
+/** `<contentDir>/<key>.<locale>.<ext>`; a folder's `_index` is a document like any other. */
+export function pathFor(contentDir: string, key: string, locale: string, type: DocType): string {
+  const segments = key.split('/')
+  const name = segments.pop() as string
+  return join(contentDir, ...segments, `${name}.${locale}.${EXT[type]}`)
+}
+
+/** `<contentDir>/<key>.<locale>.meta.json`, beside the document it describes. */
+export function metaPathFor(contentDir: string, key: string, locale: string): string {
+  const segments = key.split('/')
+  const name = segments.pop() as string
+  return join(contentDir, ...segments, `${name}.${locale}.meta.json`)
+}
+
+/** The CMS's key grammar, applied to the segments a path gave us. */
+function validKey(segments: string[]): boolean {
+  if (segments.length === 0 || segments.length > MAX_KEY_DEPTH) return false
+  if (segments.join('/').length > MAX_KEY_LENGTH) return false
+  return segments.every((segment, i) => {
+    const last = i === segments.length - 1
+    if (segment === INDEX_SEGMENT) return last
+    if (ROOT_FOLDERS.has(segment) && i === 0) return !last
+    return SEGMENT.test(segment)
+  })
+}
+
+function split(contentDir: string, path: string): { segments: string[]; file: string } | null {
+  const rel = relative(contentDir, path)
+  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) return null
+  const segments = rel.split(sep)
+  const file = segments.pop() as string
+  return { segments, file }
+}
+
+/** The key and locale a `<name>.<locale>` base names, or `null` for anything else. */
+function nameAndLocale(segments: string[], base: string): { key: string; locale: string } | null {
+  const dot = base.lastIndexOf('.')
+  if (dot <= 0) return null
+  const locale = base.slice(dot + 1)
+  if (!LOCALE.test(locale)) return null
+  const key = [...segments, base.slice(0, dot)]
+  if (!validKey(key)) return null
+  return { key: key.join('/'), locale }
+}
+
+/** The document a path names, or `null` for a sidecar, a stray, or a name the CMS refuses. */
+export function parsePath(
+  contentDir: string,
+  path: string,
+): { key: string; locale: string; type: DocType } | null {
+  const parts = split(contentDir, path)
+  if (!parts) return null
+  const dot = parts.file.lastIndexOf('.')
+  if (dot <= 0) return null
+  const type = TYPE_BY_EXT[parts.file.slice(dot + 1)]
+  if (!type) return null
+  // `intro.en-US.meta.json` falls out here: `meta` is not a locale.
+  const found = nameAndLocale(parts.segments, parts.file.slice(0, dot))
+  return found ? { ...found, type } : null
+}
+
+/** The document a `.meta.json` sidecar belongs to, or `null` if it is not one. */
+function parseMetaPath(contentDir: string, path: string): { key: string; locale: string } | null {
+  const parts = split(contentDir, path)
+  if (!parts || !parts.file.endsWith('.meta.json')) return null
+  return nameAndLocale(parts.segments, parts.file.slice(0, -'.meta.json'.length))
+}
+
+/** Whether this repository manages this document at all (CMS design §7.1). */
+export function inScope(key: string, locale: string, scope: SyncScope[]): boolean {
+  return scope.some(
+    (entry) => key.startsWith(entry.prefix) && (!entry.locales || entry.locales.includes(locale)),
+  )
+}
+
+/** Every file under `dir`, depth first, each directory's entries in name order. */
+function walk(dir: string, found: string[]): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  )) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) walk(path, found)
+    else if (entry.isFile()) found.push(path)
+  }
+  return found
+}
+
+/**
+ * The working copy, split into the documents this repository manages and everything
+ * else. A stray is never sent anywhere; `push` warns about it (CMS design §7.1).
+ */
+export function scanLocal(
+  contentDir: string,
+  scope: SyncScope[],
+): { docs: LocalDoc[]; ignored: string[] } {
+  if (!existsSync(contentDir) || !statSync(contentDir).isDirectory()) {
+    return { docs: [], ignored: [] }
+  }
+  const files = walk(contentDir, [])
+  const docs = new Map<string, LocalDoc>()
+  const metas = new Map<string, string>()
+  const ignored: string[] = []
+  for (const path of files) {
+    const parsed = parsePath(contentDir, path)
+    if (parsed && inScope(parsed.key, parsed.locale, scope)) {
+      docs.set(`${parsed.key}\t${parsed.locale}`, { ...parsed, path, metaPath: null })
+      continue
+    }
+    const meta = parsed ? null : parseMetaPath(contentDir, path)
+    if (meta && inScope(meta.key, meta.locale, scope)) {
+      metas.set(`${meta.key}\t${meta.locale}`, path)
+      continue
+    }
+    ignored.push(path)
+  }
+  // A sidecar with no document of its own describes nothing: it is a stray too.
+  for (const [id, path] of metas) {
+    const doc = docs.get(id)
+    if (doc) doc.metaPath = path
+    else ignored.push(path)
+  }
+  ignored.sort((a, b) => files.indexOf(a) - files.indexOf(b))
+  return {
+    docs: [...docs.values()].sort(
+      (a, b) => a.key.localeCompare(b.key) || a.locale.localeCompare(b.locale),
+    ),
+    ignored,
+  }
+}
+
+/** The body as the hash and the API see it: a parsed object, or the string itself. */
+export function readBody(doc: LocalDoc): unknown {
+  const text = readFileSync(doc.path, 'utf8')
+  if (doc.type !== 'json') return text
+  try {
+    return JSON.parse(text)
+  } catch (cause) {
+    throw new CliError(`${doc.path} is not valid JSON: ${(cause as Error).message}`)
+  }
+}
+
+/** What the sidecar would say, with everything that says nothing dropped. */
+function metaFields(meta: Meta | null): Record<string, unknown> | null {
+  if (!meta) return null
+  const out: Record<string, unknown> = {}
+  for (const key of META_KEYS) {
+    const value = meta[key]
+    if (value === undefined || value === null) continue
+    if (Array.isArray(value) && value.length === 0) continue
+    out[key] = value
+  }
+  return Object.keys(out).length ? out : null
+}
+
+/** Writes one document and its sidecar, and answers the path it wrote. */
+export function writeDoc(
+  contentDir: string,
+  key: string,
+  locale: string,
+  type: DocType,
+  body: unknown,
+  meta: Meta | null,
+): string {
+  const path = pathFor(contentDir, key, locale, type)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, type === 'json' ? JSON.stringify(body, null, 2) + '\n' : String(body))
+  const metaPath = metaPathFor(contentDir, key, locale)
+  const fields = metaFields(meta)
+  if (fields) writeFileSync(metaPath, JSON.stringify(fields, null, 2) + '\n')
+  else rmSync(metaPath, { force: true })
+  return path
+}
+
+// canonical() and contentHash() below are the CMS's own, copied verbatim from
+// quillet-cms/apps/api/src/documents/content-hash.ts. Two implementations would
+// eventually disagree, and the symptom would be a diff that reports every
+// document as changed forever; this copy exists only because the CLI cannot
+// import the API's source, and its unit test pins known bodies to known digests.
+
+/**
+ * `value` as JSON with every object's keys in sorted order.
+ *
+ * `JSON.stringify` preserves insertion order, which is not a property of the
+ * content: parsing and re-serialising a body, editing it in a dashboard form,
+ * or writing it back out of the CLI can all reorder keys without changing a
+ * single value. Hashing the raw stringification would report all of those as
+ * edits, which is exactly the noise the CLI's diff exists to avoid.
+ *
+ * Arrays keep their order, because in an array order *is* content.
+ */
+export function canonical(value: unknown): string {
+  // `JSON.stringify` answers `undefined` — the value, not the string — for
+  // `undefined` and for anything it cannot represent. A hash function must be
+  // total, so those become a token no other value can produce: the *string*
+  // "undefined" canonicalises to `"undefined"`, with the quotes.
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined'
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  const keys = Object.keys(value as object).sort()
+  return (
+    '{' +
+    keys
+      .map((key) => JSON.stringify(key) + ':' + canonical((value as Record<string, unknown>)[key]))
+      .join(',') +
+    '}'
+  )
+}
+
+/** The identity of a document's body: canonical JSON, sha256, hex. */
+export function contentHash(content: unknown): string {
+  return createHash('sha256').update(canonical(content)).digest('hex')
+}
