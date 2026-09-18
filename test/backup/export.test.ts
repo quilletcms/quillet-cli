@@ -118,7 +118,8 @@ describe('exportProject', () => {
     const index = await reader.json<AssetView[]>('assets/index.json')
     expect(index.map((a) => a.id)).toEqual(['as1', 'as2'])
     expect(index[0]).not.toHaveProperty('url')
-    expect(index[0]).toMatchObject({ name: 'one.png', sha256: ASSETS[0].sha256, folderId: 'f2' })
+    expect(index[0]).toMatchObject({ name: 'one.png', sha256: ASSETS[0].sha256, folderId: null })
+    expect(index[1]).toMatchObject({ name: 'two.pdf', visibility: 'private', folderId: 'f2' })
     expect(await reader.bytes('assets/as1')).toEqual(ASSET_BYTES.as1)
     expect(await reader.bytes('assets/as2')).toEqual(ASSET_BYTES.as2)
     // The signed URL is fetched as it stands, without the management credential on it.
