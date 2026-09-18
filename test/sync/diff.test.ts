@@ -37,7 +37,7 @@ const api = (routes: Record<string, () => [number, unknown]>) => {
   return {
     api: createApi({
       apiUrl: 'https://cms.test',
-      credential: { keyId: 'k', secret: 's' },
+      credential: { keyId: 'qk_test', secret: 'qs_test_secret' },
       fetch: fake.fetch,
       version: '0.1.0',
     }),
