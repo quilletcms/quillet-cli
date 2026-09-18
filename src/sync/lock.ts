@@ -1,11 +1,20 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CliError } from '../api/errors.js'
+import type { Meta } from './layout.js'
 
 /** What the last successful sync left behind for one document in one locale. */
 export interface LockEntry {
   version: number
   hash: string
+  /**
+   * The sidecar's fields as they were last synced.
+   *
+   * The content hash covers the body and nothing else (the CMS hashes only the body),
+   * so without this a title changed in a sidecar reads as `unchanged` forever. Kept
+   * here rather than folded into the hash because the hash has to stay the API's.
+   */
+  meta?: Meta
 }
 
 /** Every document this checkout manages, keyed by `${key}\t${locale}`. */
@@ -38,7 +47,14 @@ export function readLock(dir: string): Lock {
     if (!entry || typeof entry.version !== 'number' || typeof entry.hash !== 'string') {
       throw new CliError(`${path} has an entry for ${id} without a version and a hash`)
     }
-    lock[id] = { version: entry.version, hash: entry.hash }
+    if (entry.meta !== undefined && (!entry.meta || typeof entry.meta !== 'object')) {
+      throw new CliError(`${path} has an entry for ${id} whose meta is not an object`)
+    }
+    lock[id] = {
+      version: entry.version,
+      hash: entry.hash,
+      ...(entry.meta ? { meta: entry.meta } : {}),
+    }
   }
   return lock
 }

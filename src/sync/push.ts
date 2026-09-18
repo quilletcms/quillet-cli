@@ -1,10 +1,17 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { must, type Api } from '../api/client.js'
 import { ApiError, CliError, DecisionError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { SyncScope } from '../config.js'
 import type { DiffEntry, DiffReport } from './diff.js'
-import { contentHash, localFile, metaPathFor, type DocType, type Meta } from './layout.js'
+import {
+  contentHash,
+  localFile,
+  normaliseMeta,
+  readMeta,
+  type DocType,
+  type Meta,
+} from './layout.js'
 import { lockKey, type Lock } from './lock.js'
 
 export type BulkResult = components['schemas']['BulkResult']
@@ -46,31 +53,6 @@ export const BATCH = 500
 
 /** The reserved folder whose documents every other body may be measured against. */
 const SCHEMAS = '_schemas/'
-
-const META_KEYS = ['title', 'order', 'tags', 'schema', 'searchable'] as const
-
-function readMeta(contentDir: string, key: string, locale: string): Meta | null {
-  const path = metaPathFor(contentDir, key, locale)
-  if (!existsSync(path)) return null
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf8'))
-  } catch (cause) {
-    throw new CliError(`${path} is not valid JSON: ${(cause as Error).message}`)
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new CliError(`${path} must hold one object of document metadata`)
-  }
-  const object = raw as Record<string, unknown>
-  const unknown = Object.keys(object).filter(
-    (k) => !META_KEYS.includes(k as (typeof META_KEYS)[number]),
-  )
-  if (unknown.length) throw new CliError(`${path} has unknown keys: ${unknown.join(', ')}`)
-  const meta: Meta = {}
-  for (const k of META_KEYS)
-    if (object[k] !== undefined) (meta as Record<string, unknown>)[k] = object[k]
-  return Object.keys(meta).length ? meta : null
-}
 
 function upsertOf(entry: DiffEntry, contentDir: string, force: boolean): PlannedUpsert {
   const found = localFile(contentDir, entry.key, entry.locale)
@@ -121,6 +103,9 @@ export function plan(
         else out.conflicts.push(entry)
         break
       case 'missing-local':
+        // The lock knew it and the working copy no longer holds it: a local deletion.
+        // `diff` has already split off the case where the lock knew nothing, which is
+        // the server's own document and is never deleted from here.
         if (options.allowDelete) {
           out.deletions.push({
             key: entry.key,
@@ -131,6 +116,13 @@ export function plan(
           })
         } else out.skipped.push(entry)
         break
+      case 'unchanged':
+        // The body has not moved but the sidecar has. The CMS hashes only the body,
+        // so this is the one change a hash comparison cannot see; sending the same
+        // body with the changed fields is what gets it to the server.
+        if (entry.metaChanged) out.upserts.push(upsertOf(entry, contentDir, options.force))
+        else out.skipped.push(entry)
+        break
       default:
         out.skipped.push(entry)
     }
@@ -140,9 +132,15 @@ export function plan(
   return out
 }
 
+/** What was recorded before a batch failed, so a caller can still write the lock. */
+export interface PartialLock {
+  partialLock?: Lock
+}
+
 /** One line per document the server has moved past, for a decision the person makes. */
 function baseMismatch(
   conflicts: { key: string; locale: string; remoteVersion: number | null }[],
+  where: string,
 ): DecisionError {
   const lines = conflicts.map(
     (c) =>
@@ -150,7 +148,7 @@ function baseMismatch(
   )
   return new DecisionError(
     [
-      'The server has moved past the base this push named. Nothing was applied.',
+      `${where} was refused: the server has moved past the base it named, and none of it was applied.`,
       ...lines,
       'Pull, resolve, and push again.',
     ].join('\n'),
@@ -190,6 +188,13 @@ export async function push(
   scope: SyncScope[],
   planned: PushPlan,
   lock: Lock,
+  /**
+   * Called with the whole lock after every batch the server accepted. Each
+   * `sync/bulk` call is its own transaction, so a push that fails on its third
+   * batch has really written the first two; a caller that does not persist here
+   * would forget them and push them all over again.
+   */
+  onBatch?: (lock: Lock) => void,
 ): Promise<{ results: BulkResult[]; lock: Lock }> {
   if (planned.conflicts.length) {
     throw new DecisionError(
@@ -227,10 +232,14 @@ export async function push(
   batches.push(...others)
 
   const content = new Map(planned.upserts.map((u) => [lockKey(u.key, u.locale), u.content]))
+  const meta = new Map(planned.upserts.map((u) => [lockKey(u.key, u.locale), u.meta]))
   const results: BulkResult[] = []
   const next: Lock = { ...lock }
-  for (const batch of batches) {
-    if (!batch.documents.length && !batch.deletions.length) continue
+  const sending = batches.filter((b) => b.documents.length || b.deletions.length)
+  let sent = 0
+  for (const batch of sending) {
+    sent += 1
+    const where = sending.length === 1 ? 'The push' : `Batch ${sent} of ${sending.length}`
     let answer
     try {
       answer = must(
@@ -247,15 +256,22 @@ export async function push(
           },
         }),
       )
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'base_mismatch') {
-        throw baseMismatch(
-          (err.details.conflicts ?? []) as {
-            key: string
-            locale: string
-            remoteVersion: number | null
-          }[],
-        )
+    } catch (cause) {
+      const err: Error & PartialLock =
+        cause instanceof ApiError && cause.code === 'base_mismatch'
+          ? baseMismatch(
+              (cause.details.conflicts ?? []) as {
+                key: string
+                locale: string
+                remoteVersion: number | null
+              }[],
+              where,
+            )
+          : (cause as Error)
+      // Whatever the earlier batches committed is real and already recorded.
+      if (sent > 1) {
+        err.partialLock = next
+        err.message = `${err.message}\nThe ${sent - 1} batch${sent === 2 ? '' : 'es'} before it went through and ${sent === 2 ? 'is' : 'are'} recorded in the lock.`
       }
       throw err
     }
@@ -265,9 +281,15 @@ export async function push(
       if (result.status === 'deleted' || result.status === 'not-found') {
         delete next[id]
       } else if (typeof result.version === 'number') {
-        next[id] = { version: result.version, hash: contentHash(content.get(id)) }
+        const fields = normaliseMeta(meta.get(id) ?? null)
+        next[id] = {
+          version: result.version,
+          hash: contentHash(content.get(id)),
+          ...(fields ? { meta: fields } : {}),
+        }
       }
     }
+    onBatch?.({ ...next })
   }
   return { results, lock: next }
 }

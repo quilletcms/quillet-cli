@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { CliError } from '../api/errors.js'
+import { CliError, UsageError } from '../api/errors.js'
 import type { SyncScope } from '../config.js'
 
 export type DocType = 'json' | 'md' | 'text'
@@ -126,6 +126,23 @@ function parseMetaPath(contentDir: string, path: string): { key: string; locale:
   return nameAndLocale(parts.segments, parts.file.slice(0, -'.meta.json'.length))
 }
 
+/**
+ * Whether `raw` is a folder path the scope can hold: slash-terminated, every segment
+ * legal, and the two reserved root folders allowed where the CMS allows them.
+ *
+ * Here rather than in `config.ts` because it is a fact about the key grammar above,
+ * and `init` has to refuse a bad `--scope` before it writes one into the config.
+ */
+export function validPrefix(raw: string): boolean {
+  if (!raw.endsWith('/') || raw === '/') return false
+  const segments = raw.slice(0, -1).split('/')
+  if (segments.length > MAX_KEY_DEPTH) return false
+  return segments.every((segment, i) => {
+    if (ROOT_FOLDERS.has(segment)) return i === 0
+    return SEGMENT.test(segment)
+  })
+}
+
 /** Whether this repository manages this document at all (CMS design §7.1). */
 export function inScope(key: string, locale: string, scope: SyncScope[]): boolean {
   return scope.some(
@@ -163,7 +180,16 @@ export function scanLocal(
   for (const path of files) {
     const parsed = parsePath(contentDir, path)
     if (parsed && inScope(parsed.key, parsed.locale, scope)) {
-      docs.set(`${parsed.key}\t${parsed.locale}`, { ...parsed, path, metaPath: null })
+      const id = `${parsed.key}\t${parsed.locale}`
+      const already = docs.get(id)
+      // Two extensions for one document: `diff` would hash one and `push` upload the
+      // other, so there is no safe guess to make. The person picks.
+      if (already) {
+        throw new UsageError(
+          `two files for ${parsed.key} (${parsed.locale}): ${already.path} and ${path} — keep one`,
+        )
+      }
+      docs.set(id, { ...parsed, path, metaPath: null })
       continue
     }
     const meta = parsed ? null : parseMetaPath(contentDir, path)
@@ -212,8 +238,34 @@ export function readBody(doc: LocalDoc): unknown {
   }
 }
 
-/** What the sidecar would say, with everything that says nothing dropped. */
-function metaFields(meta: Meta | null): Record<string, unknown> | null {
+/** The sidecar beside a document, or `null` when there is none worth reading. */
+export function readMeta(contentDir: string, key: string, locale: string): Meta | null {
+  const path = metaPathFor(contentDir, key, locale)
+  if (!existsSync(path)) return null
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (cause) {
+    throw new CliError(`${path} is not valid JSON: ${(cause as Error).message}`)
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new CliError(`${path} must hold one object of document metadata`)
+  }
+  const object = raw as Record<string, unknown>
+  const unknown = Object.keys(object).filter(
+    (k) => !META_KEYS.includes(k as (typeof META_KEYS)[number]),
+  )
+  if (unknown.length) throw new CliError(`${path} has unknown keys: ${unknown.join(', ')}`)
+  return normaliseMeta(object as Meta)
+}
+
+/**
+ * What the sidecar would say, with everything that says nothing dropped.
+ *
+ * Exported because the lock records these fields and compares them: two spellings of
+ * "nothing" — an absent key and an explicit `null` — must not read as a change.
+ */
+export function normaliseMeta(meta: Meta | null): Meta | null {
   if (!meta) return null
   const out: Record<string, unknown> = {}
   for (const key of META_KEYS) {
@@ -222,7 +274,7 @@ function metaFields(meta: Meta | null): Record<string, unknown> | null {
     if (Array.isArray(value) && value.length === 0) continue
     out[key] = value
   }
-  return Object.keys(out).length ? out : null
+  return Object.keys(out).length ? (out as Meta) : null
 }
 
 /** Writes one document and its sidecar, and answers the path it wrote. */
@@ -234,11 +286,18 @@ export function writeDoc(
   body: unknown,
   meta: Meta | null,
 ): string {
+  if (type !== 'json' && typeof body !== 'string') {
+    // `String(body)` would write "[object Object]" into a Markdown file and hash it
+    // as a string, so the next diff would report a document nobody can explain.
+    throw new CliError(
+      `${key} (${locale}) is a ${type} document, so its body must be a string, not ${body === null ? 'null' : typeof body}`,
+    )
+  }
   const path = pathFor(contentDir, key, locale, type)
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, type === 'json' ? JSON.stringify(body, null, 2) + '\n' : String(body))
+  writeFileSync(path, type === 'json' ? JSON.stringify(body, null, 2) + '\n' : (body as string))
   const metaPath = metaPathFor(contentDir, key, locale)
-  const fields = metaFields(meta)
+  const fields = normaliseMeta(meta)
   if (fields) writeFileSync(metaPath, JSON.stringify(fields, null, 2) + '\n')
   else rmSync(metaPath, { force: true })
   return path

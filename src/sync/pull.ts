@@ -7,8 +7,9 @@ import type { DiffEntry } from './diff.js'
 import {
   contentHash,
   inScope,
-  localFile,
   metaPathFor,
+  normaliseMeta,
+  pathFor,
   readBody,
   scanLocal,
   writeDoc,
@@ -26,6 +27,8 @@ export interface PullReport {
   written: string[]
   kept: DiffEntry[]
   removed: string[]
+  /** One sentence per document the server sent that could not be written. */
+  problems: string[]
   lock: Lock
 }
 
@@ -81,6 +84,10 @@ export async function pull(
   lock: Lock,
   options: { force: boolean },
 ): Promise<PullReport> {
+  // Scanned once, up front: it is what tells `pull` which files it already has, and
+  // it is where two files for one key+locale are refused before anything is written.
+  const local = scanLocal(contentDir, scope)
+  const byIdentity = new Map(local.docs.map((d) => [lockKey(d.key, d.locale), d]))
   const bodies = new Map<string, DocumentView>()
   const listed = new Map<string, DocumentView>()
   const wanted: Array<{ prefix: string; locale: string }> = []
@@ -123,6 +130,13 @@ export async function pull(
         for (const folder of foldersUnder(prefix, item.key)) folders.add(folder)
       }
     }
+    // A folder whose only document in this locale is its own `_index` is invisible in
+    // the listing, so the working copy's own `_index` files name it too — otherwise
+    // `--force` would delete a folder's settings the server still holds.
+    for (const doc of local.docs) {
+      if (doc.locale !== locale || !doc.key.startsWith(prefix)) continue
+      for (const folder of foldersUnder(prefix, doc.key)) folders.add(folder)
+    }
     for (const folder of [...folders].sort()) await fetchByKey(`${folder}_index`, locale)
   }
 
@@ -148,6 +162,7 @@ export async function pull(
   const written: string[] = []
   const kept: DiffEntry[] = []
   const removed: string[] = []
+  const problems: string[] = []
   const next: Lock = { ...lock }
   const ordered = [...bodies.values()].sort(
     (a, b) => a.key.localeCompare(b.key) || a.locale.localeCompare(b.locale),
@@ -164,10 +179,8 @@ export async function pull(
         `${view.key} (${view.locale}): the server reports content hash ${view.contentHash} for a body that hashes to ${remoteHash}`,
       )
     }
-    const found = localFile(contentDir, view.key, view.locale)
-    const localHash = found
-      ? contentHash(readBody({ ...found, key: view.key, locale: view.locale, metaPath: null }))
-      : null
+    const found = byIdentity.get(id) ?? null
+    const localHash = found ? contentHash(readBody(found)) : null
     const localChanged =
       localHash !== null && (entry ? localHash !== entry.hash : localHash !== remoteHash)
     if (localChanged && !options.force) {
@@ -180,17 +193,35 @@ export async function pull(
         remoteVersion: view.version,
         remoteHash,
         lock: entry,
+        metaChanged: false,
       })
       continue
     }
-    written.push(
-      writeDoc(contentDir, view.key, view.locale, view.type as DocType, view.content, metaOf(view)),
-    )
-    if (typeof view.version === 'number') next[id] = { version: view.version, hash: remoteHash }
+    const fields = normaliseMeta(metaOf(view))
+    let path: string
+    try {
+      path = writeDoc(contentDir, view.key, view.locale, view.type as DocType, view.content, fields)
+    } catch (cause) {
+      // A body the layout cannot hold is the server's problem to fix, not a reason to
+      // abandon the rest of the pull — and nothing about it goes into the lock.
+      problems.push((cause as Error).message)
+      continue
+    }
+    written.push(path)
+    // The server may have changed the document's type; the file the old type wrote is
+    // still on disk and would be a second file for one key+locale.
+    for (const other of ['json', 'md', 'text'] as DocType[]) {
+      if (other === view.type) continue
+      const stale = pathFor(contentDir, view.key, view.locale, other)
+      if (stale !== path) rmSync(stale, { force: true })
+    }
+    if (typeof view.version === 'number') {
+      next[id] = { version: view.version, hash: remoteHash, ...(fields ? { meta: fields } : {}) }
+    }
   }
 
   // Everything the working copy holds that the server did not answer for.
-  for (const doc of scanLocal(contentDir, scope).docs) {
+  for (const doc of local.docs) {
     const id = lockKey(doc.key, doc.locale)
     if (bodies.has(id)) continue
     const entry = lock[id] ?? null
@@ -205,6 +236,7 @@ export async function pull(
         remoteVersion: null,
         remoteHash: null,
         lock: null,
+        metaChanged: false,
       })
       continue
     }
@@ -217,6 +249,7 @@ export async function pull(
         remoteVersion: null,
         remoteHash: null,
         lock: entry,
+        metaChanged: false,
       })
       continue
     }
@@ -228,5 +261,5 @@ export async function pull(
   }
 
   kept.sort((a, b) => a.key.localeCompare(b.key) || a.locale.localeCompare(b.locale))
-  return { written, kept, removed, lock: next }
+  return { written, kept, removed, problems, lock: next }
 }

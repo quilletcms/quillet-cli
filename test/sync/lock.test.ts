@@ -32,6 +32,28 @@ describe('readLock', () => {
     expect(() => readLock(dir)).toThrow(join(dir, LOCK_FILE))
   })
 
+  it('round trips the sidecar fields an entry records', () => {
+    const dir = temp()
+    const lock = {
+      'docs/intro\ten-US': {
+        version: 4,
+        hash: 'a'.repeat(64),
+        meta: { title: 'Intro', order: 2, tags: ['x'] },
+      },
+    }
+    writeLock(dir, lock)
+    expect(readLock(dir)).toEqual(lock)
+  })
+
+  it('refuses an entry whose meta is not an object, naming the file', () => {
+    const dir = temp()
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ 'docs/a\ten-US': { version: 1, hash: 'a', meta: 'nope' } }),
+    )
+    expect(() => readLock(dir)).toThrow(join(dir, LOCK_FILE))
+  })
+
   it('refuses a file that is not an object of entries, naming it', () => {
     const dir = temp()
     writeFileSync(join(dir, LOCK_FILE), '[]')
