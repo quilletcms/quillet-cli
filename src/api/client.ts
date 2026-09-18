@@ -1,4 +1,5 @@
 import createClient from 'openapi-fetch'
+import type { PathSerializer } from 'openapi-fetch'
 import type { paths } from './schema.js'
 import { NetworkError, errorFromEnvelope } from './errors.js'
 
@@ -11,6 +12,25 @@ export interface ApiOptions {
   version: string
   sleep?: (ms: number) => Promise<void>
 }
+
+/**
+ * The one way a document key goes into a URL.
+ *
+ * A key is a slash-separated path the API substitutes into the route as written,
+ * while openapi-fetch's own serializer calls `encodeURIComponent` on the whole
+ * value and would send `docs/intro` as `docs%2Fintro`. Each segment is encoded on
+ * its own instead: the slashes stay slashes and anything inside a segment is still
+ * escaped. Pass it as `pathSerializer` on any route with a `{key}`.
+ */
+export const keyPath: PathSerializer = (pathname, params) =>
+  pathname.replace(/\{([^{}]+)\}/g, (match, name: string) => {
+    const value = params[name]
+    if (value === undefined || value === null) return match
+    return String(value)
+      .split('/')
+      .map((segment) => encodeURIComponent(segment))
+      .join('/')
+  })
 
 const MAX_DELAY = 5000
 

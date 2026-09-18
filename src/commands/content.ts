@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { extname } from 'node:path'
-import type { PathSerializer } from 'openapi-fetch'
-import { must } from '../api/client.js'
+import { keyPath, must } from '../api/client.js'
 import { ApiError, UsageError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { CommandGroup, Context } from '../main.js'
@@ -18,18 +17,6 @@ type WorkQueueView = components['schemas']['WorkQueuePage']['view']
 const SEGMENT = /^[a-z0-9][a-z0-9._-]*$/
 /** The two reserved roots, each of which holds exactly one level below it. */
 const RESERVED_ROOTS = ['_schemas', '_singletons'] as const
-
-/**
- * openapi-fetch percent-encodes every path parameter, and a document key holds
- * slashes: `docs/intro` would be sent as `docs%2Fintro`. This serializer puts the
- * key in as written and leaves the encoding of every other parameter alone.
- */
-export const rawKey: PathSerializer = (pathname, params) =>
-  pathname.replace(/\{([^{}]+)\}/g, (match, name: string) => {
-    const value = params[name]
-    if (value === undefined || value === null) return match
-    return name === 'key' ? String(value) : encodeURIComponent(String(value))
-  })
 
 /**
  * A document key, as §6 and the CMS's own grammar have it: `/`-separated segments,
@@ -131,7 +118,7 @@ export async function readDocument(ctx: Context, key: string, locale?: string) {
   return must(
     await ctx.api().GET(DOCUMENT, {
       params: { path: { ...where(ctx), key }, query: locale ? { locale } : {} },
-      pathSerializer: rawKey,
+      pathSerializer: keyPath,
     }),
   )
 }
@@ -259,7 +246,7 @@ export const content: CommandGroup = {
                 query: locale ? { locale } : {},
                 ...(options.ifMatch ? { header: { 'If-Match': `W/"${options.ifMatch}"` } } : {}),
               },
-              pathSerializer: rawKey,
+              pathSerializer: keyPath,
               body: {
                 type,
                 content: bodyOfFile(options.file, type),
@@ -294,7 +281,7 @@ export const content: CommandGroup = {
           must(
             await ctx.api().DELETE(DOCUMENT, {
               params: { path: { ...where(ctx), key }, query: locale ? { locale } : {} },
-              pathSerializer: rawKey,
+              pathSerializer: keyPath,
             }),
           )
         } catch (err) {
@@ -302,7 +289,7 @@ export const content: CommandGroup = {
           const { usedBy } = must(
             await ctx.api().GET(REFERENCES, {
               params: { path: { ...where(ctx), key }, query: locale ? { locale } : {} },
-              pathSerializer: rawKey,
+              pathSerializer: keyPath,
             }),
           )
           throw usedBy.length === 0 ? err : withReferrers(err, usedBy.map(referrerLine))
@@ -348,7 +335,7 @@ export const content: CommandGroup = {
         const written = must(
           await ctx.api().PUT(DOCUMENT, {
             params: { path: { ...where(ctx), key }, query: locale ? { locale } : {} },
-            pathSerializer: rawKey,
+            pathSerializer: keyPath,
             body: { type: view.type, content: chosen.content, message: `Restored v${number}` },
           }),
         )
@@ -368,7 +355,7 @@ export const content: CommandGroup = {
         const { usedBy } = must(
           await ctx.api().GET(REFERENCES, {
             params: { path: { ...where(ctx), key }, query: locale ? { locale } : {} },
-            pathSerializer: rawKey,
+            pathSerializer: keyPath,
           }),
         )
         ctx.out.list(usedBy, referenceColumns)
@@ -383,7 +370,7 @@ export const content: CommandGroup = {
         const view = must(
           await ctx.api().GET(TRANSLATIONS, {
             params: { path: { ...where(ctx), key } },
-            pathSerializer: rawKey,
+            pathSerializer: keyPath,
           }),
         )
         ctx.out.list(
@@ -411,7 +398,7 @@ export const content: CommandGroup = {
         const view = must(
           await ctx.api().GET(TRANSLATIONS, {
             params: { path: { ...where(ctx), key } },
-            pathSerializer: rawKey,
+            pathSerializer: keyPath,
           }),
         )
         const row = view.locales.find((entry) => entry.locale === locale)
@@ -424,7 +411,7 @@ export const content: CommandGroup = {
         must(
           await ctx.api().POST(REVIEW, {
             params: { path: { ...where(ctx), key }, query: { locale } },
-            pathSerializer: rawKey,
+            pathSerializer: keyPath,
             body: { sourceVersion, version: row.version },
           }),
         )
@@ -503,7 +490,7 @@ async function versionsOf(
               ...(cursor ? { cursor } : {}),
             },
           },
-          pathSerializer: rawKey,
+          pathSerializer: keyPath,
         }),
       ),
     limit,
