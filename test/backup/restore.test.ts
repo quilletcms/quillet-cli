@@ -1,97 +1,17 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
-import { openReader, openWriter, type ArchiveReader } from '../../src/backup/archive.js'
-import { exportProject } from '../../src/backup/export.js'
 import { planRestore, restore, rewriteAssetPointers } from '../../src/backup/restore.js'
-import { fakeApi, type Answer } from '../helpers/fake-api.js'
 import { fakeIo } from '../helpers/fake-io.js'
-import { ASSETS, ASSET_BYTES, COMPONENT, INDEX, LISTED, backupFake, bodyOf } from './fixtures.js'
-
-const AT = '2026-09-01T10:00:00.000Z'
-
-/** The archive the export test's fixtures produce, read back. */
-async function archive(): Promise<ArchiveReader> {
-  const fake = backupFake()
-  const io = fakeIo({ fetch: fake.fetch })
-  const api = createApi({
-    apiUrl: 'https://cms.test',
-    credential: { keyId: 'k', secret: 's' },
-    fetch: fake.fetch,
-    version: '0.1.0',
-  })
-  const out = join(mkdtempSync(join(tmpdir(), 'quillet-restore-')), 'backup')
-  await exportProject(api, io, 'https://cms.test', 'acme', openWriter(out, 'dir'), {
-    assets: true,
-    concurrency: 4,
-  })
-  return openReader(out)
-}
-
-/** A different project that already holds the bytes of `as1` under another id. */
-function targetFake() {
-  let folders = 0
-  return fakeApi({
-    'GET /api/v1/projects/target/assets': () => [
-      200,
-      {
-        items: [{ ...ASSETS[0], id: 'held-1', name: 'already-here.png', folderId: null }],
-        nextCursor: null,
-        usage: { bytes: 14, quotaBytes: null },
-      },
-    ],
-    'GET /api/v1/projects/target/folders': () => [200, { items: [] }],
-    'POST /api/v1/projects/target/folders': ({ body }): Answer => {
-      const { name, parentId } = body as { name: string; parentId: string | null }
-      return [
-        201,
-        { id: `nf${++folders}`, name, parentId, createdBy: 'u', createdAt: AT, updatedAt: AT },
-      ]
-    },
-    'POST /api/v1/projects/target/assets': ({ body }): Answer => {
-      const form = body as FormData
-      return [
-        201,
-        {
-          ...ASSETS[1],
-          id: 'new-as2',
-          folderId: form.get('folder'),
-          name: (form.get('file') as File).name,
-        },
-      ]
-    },
-    'POST /api/v1/projects/target/envs/*': ({ path, body }): Answer => {
-      const sent = body as { documents: Array<{ key: string; locale: string }> }
-      if (path.endsWith('/sync/bulk')) {
-        return [
-          200,
-          {
-            results: sent.documents.map((d) => ({
-              key: d.key,
-              locale: d.locale,
-              status: d.key.startsWith('_schemas/') ? 'updated' : 'created',
-              version: 1,
-            })),
-          },
-        ]
-      }
-      return [
-        200,
-        {
-          results: sent.documents.map((d) => ({
-            key: d.key,
-            locale: d.locale,
-            status: 'published',
-            version: 1,
-            publishedAt: AT,
-          })),
-        },
-      ]
-    },
-  })
-}
+import {
+  ASSETS,
+  ASSET_BYTES,
+  COMPONENT,
+  INDEX,
+  LISTED,
+  backupArchive,
+  bodyOf,
+  targetFake,
+} from './fixtures.js'
 
 function target(fake: ReturnType<typeof targetFake>) {
   return createApi({
@@ -141,7 +61,7 @@ describe('rewriteAssetPointers', () => {
 describe('planRestore', () => {
   it('reuses an asset the target already holds and uploads the other', async () => {
     const fake = targetFake()
-    const plan = await planRestore(target(fake), 'target', 'main', await archive())
+    const plan = await planRestore(target(fake), 'target', 'main', await backupArchive())
     expect(plan.assets).toEqual([
       {
         id: 'as1',
@@ -158,7 +78,7 @@ describe('planRestore', () => {
 
   it('plans one environment of the archive: the target key, else the default', async () => {
     const fake = targetFake()
-    const reader = await archive()
+    const reader = await backupArchive()
     const main = await planRestore(target(fake), 'target', 'main', reader)
     expect(main.documents).toEqual(
       [
@@ -182,7 +102,7 @@ describe('restore', () => {
   it('creates folders, uploads, pushes rewritten bodies and publishes', async () => {
     const fake = targetFake()
     const api = target(fake)
-    const reader = await archive()
+    const reader = await backupArchive()
     const plan = await planRestore(api, 'target', 'main', reader)
     const lines: string[] = []
     const counts = await restore(api, fakeIo(), 'target', 'main', reader, plan, {
@@ -258,7 +178,7 @@ describe('restore', () => {
   it('publishes nothing without --publish', async () => {
     const fake = targetFake()
     const api = target(fake)
-    const reader = await archive()
+    const reader = await backupArchive()
     const plan = await planRestore(api, 'target', 'main', reader)
     const counts = await restore(api, fakeIo(), 'target', 'main', reader, plan, { publish: false })
     expect(counts.published).toBe(0)

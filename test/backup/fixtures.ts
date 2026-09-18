@@ -1,6 +1,12 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createApi } from '../../src/api/client.js'
+import { openReader, openWriter, type ArchiveReader } from '../../src/backup/archive.js'
+import { exportProject } from '../../src/backup/export.js'
 import type { components } from '../../src/api/schema.js'
 import { fakeApi, type Answer } from '../helpers/fake-api.js'
+import { fakeIo } from '../helpers/fake-io.js'
 
 type DocumentView = components['schemas']['DocumentView']
 type VersionView = components['schemas']['VersionView']
@@ -194,4 +200,91 @@ export function backupFake(options: FakeOptions = {}) {
     'GET /two.pdf': () => [200, ASSET_BYTES[options.corruptAsset === 'as2' ? 'as1' : 'as2']],
   })
   return { ...fake, peak: () => peak }
+}
+
+/** A different project that already holds the bytes of `as1` under another id. */
+export function targetFake() {
+  let folders = 0
+  return fakeApi({
+    'GET /api/v1/projects/target/assets': () => [
+      200,
+      {
+        items: [{ ...ASSETS[0], id: 'held-1', name: 'already-here.png', folderId: null }],
+        nextCursor: null,
+        usage: { bytes: 14, quotaBytes: null },
+      },
+    ],
+    'GET /api/v1/projects/target/folders': () => [200, { items: [] }],
+    'POST /api/v1/projects/target/folders': ({ body }): Answer => {
+      const { name, parentId } = body as { name: string; parentId: string | null }
+      return [
+        201,
+        { id: `nf${++folders}`, name, parentId, createdBy: 'u', createdAt: AT, updatedAt: AT },
+      ]
+    },
+    'POST /api/v1/projects/target/assets': ({ body }): Answer => {
+      const form = body as FormData
+      return [
+        201,
+        {
+          ...ASSETS[1],
+          id: 'new-as2',
+          folderId: form.get('folder'),
+          name: (form.get('file') as File).name,
+        },
+      ]
+    },
+    'POST /api/v1/projects/target/envs/*': ({ path, body }): Answer => {
+      const sent = body as { documents: Array<{ key: string; locale: string }> }
+      if (path.endsWith('/sync/bulk')) {
+        return [
+          200,
+          {
+            results: sent.documents.map((d) => ({
+              key: d.key,
+              locale: d.locale,
+              status: d.key.startsWith('_schemas/') ? 'updated' : 'created',
+              version: 1,
+            })),
+          },
+        ]
+      }
+      return [
+        200,
+        {
+          results: sent.documents.map((d) => ({
+            key: d.key,
+            locale: d.locale,
+            status: 'published',
+            version: 1,
+            publishedAt: AT,
+          })),
+        },
+      ]
+    },
+  })
+}
+
+/** The archive `backupFake` produces, written to a temporary directory and read back. */
+export async function backupArchive(): Promise<ArchiveReader> {
+  const fake = backupFake()
+  const api = createApi({
+    apiUrl: 'https://cms.test',
+    credential: { keyId: 'k', secret: 's' },
+    fetch: fake.fetch,
+    version: '0.1.0',
+  })
+  const out = join(tmpdir(), `quillet-archive-${randomUUID()}`, 'backup')
+  await exportProject(
+    api,
+    fakeIo({ fetch: fake.fetch }),
+    'https://cms.test',
+    'acme',
+    openWriter(out, 'dir'),
+    {
+      assets: true,
+      concurrency: 4,
+    },
+  )
+  return openReader(out)
 }
