@@ -168,7 +168,7 @@ Writes the `sync` section into `.quilletrc` (creating the file with `apiUrl` and
 
 ### 7.2 Layout
 
-`<contentDir>/<key>.<locale>.<ext>` with `ext` `json`, `md` or `txt` by document type; a folder's `_index` at `<contentDir>/<folder>/_index.<locale>.json`. A `json` file holds the body only; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar `<key>.<locale>.meta.json` when any of them is set, so a Markdown file stays a Markdown file. The content hash the lock and `sync/diff` use is the CMS's `contentHash` rule over the body (the same sha256 the API reports), computed locally by `sync/layout.ts` and asserted against the API's answer in the integration suite.
+`<contentDir>/<key>.<locale>.<ext>` with `ext` `json`, `md` or `txt` by document type; a folder's `_index` at `<contentDir>/<folder>/_index.<locale>.json`. A `json` file holds the body only; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar `<key>.<locale>.meta.json` when any of them is set, so a Markdown file stays a Markdown file. The content hash the lock and `sync/diff` use is the CMS's `contentHash` (`apps/api/src/documents/content-hash.ts`): sha256, hex, over the body serialised as canonical JSON — every object's keys sorted, arrays in their own order, `undefined` as the bare token `undefined`. `sync/layout.ts` reimplements exactly that, its unit test pins known bodies to known digests, and the integration suite asserts the local digest equals the API's `contentHash` for every pushed document. A `md` or `text` body is the string itself, hashed as a JSON string.
 
 ### 7.3 Lock
 
@@ -210,7 +210,7 @@ members.json           MemberView[]                       — personal token onl
 
 ### 8.2 `backup`
 
-`quillet backup [--out <path>] [--dir] [--env <env>…] [--no-assets]`. Walks every environment (or the ones named), every project locale, every document including `_index` folders and `_schemas/` components (fetched by key, since the listing hides them), and every version with `bodies=1`, paging on `cursor`. Assets: the index, then each file's bytes through the URL the API answered, verified against `sha256` from the view; a mismatch fails the backup. Four requests in flight; ordering deterministic, so two backups of an unchanged project are byte-identical apart from `createdAt`. Needs `content:read`. Anything the credential cannot read is recorded in `skipped` and the backup still succeeds; the exit code is 0 and the summary says what was skipped.
+`quillet backup [--out <path>] [--dir] [--env <env>…] [--no-assets]`. Walks every environment (or the ones named), every project locale, every document the listing answers, plus every folder's `_index` (the listing hides them; fetched by key for each folder the keys imply, 404 tolerated) and every `_schemas/<name>` component (fetched by key for each name `schemas list` answers, whether or not the listing shows them), and every version with `bodies=1`, paging on `cursor`. Assets: the index, then each file's bytes through the URL the API answered, verified against `sha256` from the view; a mismatch fails the backup. Four requests in flight; ordering deterministic, so two backups of an unchanged project are byte-identical apart from `createdAt`. Needs `content:read`. Anything the credential cannot read is recorded in `skipped` and the backup still succeeds; the exit code is 0 and the summary says what was skipped.
 
 ### 8.3 `restore` (lossy, this version)
 
