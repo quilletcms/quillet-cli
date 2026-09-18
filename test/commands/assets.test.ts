@@ -15,6 +15,17 @@ const env = {
 }
 
 const BYTES = new Uint8Array([0x50, 0x4e, 0x47, 0x0d])
+
+/** `docs` holding `images`, so `--folder docs/images` has two levels to walk. */
+const FOLDERS = [
+  { id: 'f1', name: 'docs', parentId: null },
+  { id: 'f2', name: 'images', parentId: 'f1' },
+].map((f) => ({
+  ...f,
+  createdBy: 'u1',
+  createdAt: '2026-01-31T12:00:00.000Z',
+  updatedAt: '2026-01-31T12:00:00.000Z',
+}))
 const SHA = createHash('sha256').update(BYTES).digest('hex')
 
 const asset = (id: string, over = {}) => ({
@@ -143,6 +154,7 @@ describe('assets upload', () => {
     writeFileSync(join(dir, 'side.png'), Buffer.from(BYTES))
     const { fetch, calls } = fakeApi({
       'POST /api/v1/projects/acme/assets': () => [201, asset('a1')],
+      'GET /api/v1/projects/acme/folders': () => [200, { items: FOLDERS }],
     })
     const io = fakeIo({ env, fetch })
     expect(
@@ -162,20 +174,45 @@ describe('assets upload', () => {
         [assets],
       ),
     ).toBe(0)
-    expect(calls).toHaveLength(2)
-    expect(calls[0].headers.get('content-type')).toContain('multipart/form-data')
-    const form = calls[0].body as FormData
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2)
+    const posts = calls.filter((c) => c.method === 'POST')
+    expect(posts[0].headers.get('content-type')).toContain('multipart/form-data')
+    const form = posts[0].body as FormData
     expect(form.get('alt')).toBe('A hero')
     expect(form.get('visibility')).toBe('private')
     expect(form.get('folder')).toBe('f1')
     const file = form.get('file') as File
     expect(file.name).toBe('hero.png')
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(BYTES)
-    expect((calls[1].body as FormData).get('file')).toBeInstanceOf(File)
+    expect((posts[1].body as FormData).get('file')).toBeInstanceOf(File)
     expect(stdoutOf(io)).toBe(
       'Uploaded hero.png as a1 (1.2 MB).\nUploaded hero.png as a1 (1.2 MB).\n',
     )
   })
+  it('takes --folder as a two-level name path, and refuses a name that is not there', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quillet-upload-'))
+    writeFileSync(join(dir, 'hero.png'), Buffer.from(BYTES))
+    const routes = {
+      'POST /api/v1/projects/acme/assets': () => [201, asset('a1')] as [number, unknown],
+      'GET /api/v1/projects/acme/folders': () => [200, { items: FOLDERS }] as [number, unknown],
+    }
+    const { fetch, calls } = fakeApi(routes)
+    const io = fakeIo({ env, fetch })
+    const argv = ['assets', 'upload', join(dir, 'hero.png'), '--folder', 'docs/images']
+    expect(await run(argv, io, [assets])).toBe(0)
+    const post = calls.find((c) => c.method === 'POST')
+    // The name path is resolved to the folder's id before the bytes go out.
+    expect((post?.body as FormData).get('folder')).toBe('f2')
+
+    const missing = fakeApi(routes)
+    const shell = fakeIo({ env, fetch: missing.fetch })
+    const wrong = ['assets', 'upload', join(dir, 'hero.png'), '--folder', 'docs/gone']
+    expect(await run(wrong, shell, [assets])).toBe(2)
+    expect(stderrOf(shell)).toContain('No folder named "gone"')
+    // Nothing was uploaded: the folder is read before the first file is sent.
+    expect(missing.calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+
   it('sends nothing but the file when no flag asks for more, and answers JSON with the views', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'quillet-upload-'))
     writeFileSync(join(dir, 'hero.png'), Buffer.from(BYTES))
