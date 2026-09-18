@@ -23,7 +23,8 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node -e \"const fs=require('node:fs');for (const p of ['dist','tsconfig.build.tsbuildinfo']) fs.rmSync(p, { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "eslint . && prettier --check .",
