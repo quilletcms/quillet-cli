@@ -238,7 +238,14 @@ export function readBody(doc: LocalDoc): unknown {
   }
 }
 
-/** The sidecar beside a document, or `null` when there is none worth reading. */
+/**
+ * The sidecar beside a document, exactly as it is written.
+ *
+ * An explicit `"title": null` is kept rather than dropped: it is how a sidecar says
+ * "clear this", and parsing is not the place to decide that it says nothing. What
+ * absent and `null` have in common is settled by `metaState`, which is what compares
+ * and what sends.
+ */
 export function readMeta(contentDir: string, key: string, locale: string): Meta | null {
   const path = metaPathFor(contentDir, key, locale)
   if (!existsSync(path)) return null
@@ -256,25 +263,58 @@ export function readMeta(contentDir: string, key: string, locale: string): Meta 
     (k) => !META_KEYS.includes(k as (typeof META_KEYS)[number]),
   )
   if (unknown.length) throw new CliError(`${path} has unknown keys: ${unknown.join(', ')}`)
-  return normaliseMeta(object as Meta)
+  const meta: Meta = {}
+  for (const k of META_KEYS) {
+    if (object[k] !== undefined) (meta as Record<string, unknown>)[k] = object[k]
+  }
+  return Object.keys(meta).length ? meta : null
 }
 
 /**
- * What the sidecar would say, with everything that says nothing dropped.
+ * Every metadata field a document has, with the value that means "nothing set" for
+ * each — which is also the value that *clears* it on the server: `null` for the three
+ * nullable fields, `[]` for tags and `0` for order (`documents/inputs.ts`).
  *
- * Exported because the lock records these fields and compares them: two spellings of
- * "nothing" — an absent key and an explicit `null` — must not read as a change.
+ * The sidecar is the whole metadata state of a document, so a field it does not
+ * mention is not "leave whatever is there", it is "there is nothing here". This turns
+ * a partial sidecar into that complete statement, and it is what makes an absent key
+ * and an explicit `null` the same thing everywhere it matters.
+ */
+export interface MetaState {
+  title: string | null
+  order: number
+  tags: string[]
+  schema: string | null
+  searchable: boolean | null
+}
+
+export function metaState(meta: Meta | null): MetaState {
+  return {
+    title: meta?.title ?? null,
+    order: meta?.order ?? 0,
+    tags: meta?.tags ?? [],
+    schema: meta?.schema ?? null,
+    searchable: meta?.searchable ?? null,
+  }
+}
+
+/**
+ * The shortest sidecar that says the same thing: every field at its default dropped.
+ *
+ * What gets written to disk and recorded in the lock, so neither carries a line that
+ * means nothing. Comparison goes through `metaState`, so a sidecar written this way
+ * and one spelling its defaults out read as identical.
  */
 export function normaliseMeta(meta: Meta | null): Meta | null {
   if (!meta) return null
-  const out: Record<string, unknown> = {}
-  for (const key of META_KEYS) {
-    const value = meta[key]
-    if (value === undefined || value === null) continue
-    if (Array.isArray(value) && value.length === 0) continue
-    out[key] = value
-  }
-  return Object.keys(out).length ? (out as Meta) : null
+  const state = metaState(meta)
+  const out: Meta = {}
+  if (state.title !== null) out.title = state.title
+  if (state.order !== 0) out.order = state.order
+  if (state.tags.length) out.tags = state.tags
+  if (state.schema !== null) out.schema = state.schema
+  if (state.searchable !== null) out.searchable = state.searchable
+  return Object.keys(out).length ? out : null
 }
 
 /** Writes one document and its sidecar, and answers the path it wrote. */

@@ -1,6 +1,14 @@
 import { must, type Api } from '../api/client.js'
 import type { SyncScope } from '../config.js'
-import { canonical, contentHash, readBody, readMeta, scanLocal, type Meta } from './layout.js'
+import {
+  canonical,
+  contentHash,
+  metaState,
+  readBody,
+  readMeta,
+  scanLocal,
+  type Meta,
+} from './layout.js'
 import { lockKey, type Lock, type LockEntry } from './lock.js'
 
 /**
@@ -53,9 +61,12 @@ export interface DiffReport {
   counts: Record<Verdict, number>
 }
 
-/** Two sidecars say the same thing when their fields do, whatever order they are in. */
+/**
+ * Two sidecars say the same thing when the complete state they describe is the same:
+ * key order does not matter, and neither does spelling a default out or leaving it out.
+ */
 export const sameMeta = (a: Meta | null, b: Meta | null): boolean =>
-  canonical(a ?? null) === canonical(b ?? null)
+  canonical(metaState(a)) === canonical(metaState(b))
 
 /**
  * The three-way comparison: the working copy, the lock and the server.
@@ -110,7 +121,13 @@ export async function diff(
       remoteVersion: r.remoteVersion,
       remoteHash: r.remoteHash,
       lock: entry,
-      metaChanged: localMeta.has(id) && !sameMeta(localMeta.get(id) ?? null, entry?.meta ?? null),
+      // Only ever a *change*: with nothing in the lock there is nothing to have
+      // changed from, and calling a first sidecar a change would put a document the
+      // server already holds into the push with a `baseHash: null` it cannot satisfy.
+      metaChanged:
+        entry !== null &&
+        localMeta.has(id) &&
+        !sameMeta(localMeta.get(id) ?? null, entry.meta ?? null),
     }
   })
   entries.sort((a, b) => a.key.localeCompare(b.key) || a.locale.localeCompare(b.locale))

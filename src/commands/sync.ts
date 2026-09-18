@@ -13,7 +13,7 @@ import {
   type SyncScope,
 } from '../config.js'
 import type { CommandGroup, Context } from '../main.js'
-import { diff, type DiffReport, type Verdict } from '../sync/diff.js'
+import { diff, type DiffEntry, type DiffReport, type Verdict } from '../sync/diff.js'
 import { scanLocal, validPrefix } from '../sync/layout.js'
 import { readLock, writeLock } from '../sync/lock.js'
 import { plan, push as pushPlan, type PushPlan } from '../sync/push.js'
@@ -50,18 +50,32 @@ function summarise(report: DiffReport): string {
 }
 
 /**
- * The one thing a hash comparison cannot see. The CMS hashes a document's body and
- * nothing else, so a sidecar edit is invisible to `sync/diff`; the CLI compares it
- * against the lock and says so, caveat included.
+ * The one thing a hash comparison cannot see.
+ *
+ * The CMS hashes a document's body and nothing else, so an edit to a sidecar is
+ * invisible to `sync/diff`. The CLI compares it against the lock and says so — and
+ * says whether this push will actually carry it, because for a document that has
+ * also moved on the server it will not.
  */
-function warnMeta(ctx: Context, report: DiffReport): void {
+function metaNotes(report: DiffReport): Array<{ entry: DiffEntry; note: string; sent: boolean }> {
+  return report.entries
+    .filter((entry) => entry.metaChanged)
+    .map((entry) => {
+      const sent = entry.status === 'unchanged' || entry.status === 'local-change'
+      const where = `${entry.key} (${entry.locale})`
+      return {
+        entry,
+        sent,
+        note: sent
+          ? `${where}: the sidecar changed — push sends it with the body, and a field removed from it is cleared on the server`
+          : `${where}: the sidecar changed, but the document is ${entry.status} — pull and resolve it first, or push --force, or the metadata edit stays here`,
+      }
+    })
+}
+
+function warnMeta(ctx: Context, notes: ReturnType<typeof metaNotes>): void {
   if (ctx.flags.json) return
-  const changed = report.entries.filter((e) => e.metaChanged)
-  if (!changed.length) return
-  const names = changed.map((e) => `${e.key} (${e.locale})`).join(', ')
-  ctx.out.warn(
-    `sidecar metadata differs from the lock for ${names} — push sends it, but a field removed from a sidecar cannot be cleared on the server`,
-  )
+  for (const { note } of notes) ctx.out.warn(note)
 }
 
 /** Every locale the project has, for a scope entry that narrows to none of its own. */
@@ -184,7 +198,7 @@ async function runDiff(ctx: Context): Promise<void> {
     }
   }
   warnIgnored(ctx, root, found.ignored)
-  warnMeta(ctx, found)
+  warnMeta(ctx, metaNotes(found))
   if (!ctx.flags.json) ctx.out.done(summarise(found))
   if (found.counts.conflict) {
     throw new DecisionError(
@@ -195,7 +209,7 @@ async function runDiff(ctx: Context): Promise<void> {
 
 async function status(ctx: Context): Promise<void> {
   const { report: found } = await report(ctx)
-  warnMeta(ctx, found)
+  warnMeta(ctx, metaNotes(found))
   ctx.out.done(summarise(found), found.counts)
   if (found.counts.conflict) {
     throw new DecisionError(
@@ -233,6 +247,12 @@ async function push(
     force: options.force === true,
   })
   warnIgnored(ctx, root, found.ignored)
+  // Only the ones this push will not carry: somebody running `push` straight off
+  // should not be told nothing about a metadata edit that is staying put.
+  warnMeta(
+    ctx,
+    metaNotes(found).filter((note) => !note.sent),
+  )
 
   if (options.dryRun) {
     if (ctx.flags.json) return ctx.out.json(planned)

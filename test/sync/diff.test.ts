@@ -191,6 +191,67 @@ describe('diff', () => {
     expect(report.entries.find((e) => e.key === 'docs/plain')?.metaChanged).toBe(false)
   })
 
+  it('does not call a first sidecar a change when the lock has never seen the document', async () => {
+    const dir = workingCopy({
+      'docs/intro.en-US.md': '# Hi',
+      'docs/intro.en-US.meta.json': '{"title":"Mine"}',
+    })
+    // No lock at all, and the body matches the server: the CMS calls that `unchanged`.
+    const { api } = client(remote([['docs/intro', '# Hi', 3]]))
+    const report = await diff(api, 'acme', 'main', dir, scope, {})
+    expect(report.entries.map((e) => [e.key, e.status, e.metaChanged])).toEqual([
+      ['docs/intro', 'unchanged', false],
+    ])
+  })
+
+  it('treats a default spelled out and a default left out as the same sidecar', async () => {
+    const dir = workingCopy({
+      'docs/intro.en-US.md': '# Hi',
+      'docs/intro.en-US.meta.json': '{"title":"Same","tags":[],"searchable":null}',
+    })
+    const lock: Lock = {
+      [lockKey('docs/intro', 'en-US')]: {
+        version: 3,
+        hash: contentHash('# Hi'),
+        meta: { title: 'Same' },
+      },
+    }
+    const { api } = client(remote([['docs/intro', '# Hi', 3]]))
+    const report = await diff(api, 'acme', 'main', dir, scope, lock)
+    expect(report.entries[0].metaChanged).toBe(false)
+  })
+
+  it('sees a field removed from a sidecar as a change', async () => {
+    const dir = workingCopy({
+      'docs/intro.en-US.md': '# Hi',
+      'docs/intro.en-US.meta.json': '{"order":2}',
+    })
+    const lock: Lock = {
+      [lockKey('docs/intro', 'en-US')]: {
+        version: 3,
+        hash: contentHash('# Hi'),
+        meta: { title: 'Going away', order: 2 },
+      },
+    }
+    const { api } = client(remote([['docs/intro', '# Hi', 3]]))
+    const report = await diff(api, 'acme', 'main', dir, scope, lock)
+    expect(report.entries[0].metaChanged).toBe(true)
+  })
+
+  it('does not call a deleted document a sidecar change', async () => {
+    const dir = workingCopy({})
+    const lock: Lock = {
+      [lockKey('docs/gone', 'en-US')]: {
+        version: 1,
+        hash: contentHash('# Gone'),
+        meta: { title: 'Had one' },
+      },
+    }
+    const { api } = client(remote([['docs/gone', '# Gone', 1]]))
+    const report = await diff(api, 'acme', 'main', dir, scope, lock)
+    expect(report.entries.map((e) => [e.status, e.metaChanged])).toEqual([['missing-local', false]])
+  })
+
   it('refuses what the API refuses', async () => {
     const dir = workingCopy({})
     const fake = fakeApi({

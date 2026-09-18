@@ -135,6 +135,35 @@ describe('plan', () => {
     expect(p.skipped.map((e) => e.key)).toEqual(['docs/hero'])
   })
 
+  it('sends the whole metadata state when the sidecar changed, clearing what it dropped', () => {
+    const dir = workingCopy()
+    // The sidecar now says only `order`; `title` was deleted from it.
+    writeFileSync(join(dir, 'docs', 'intro.en-US.meta.json'), '{"order":2}')
+    const p = plan(
+      report([
+        entry('docs/intro', 'unchanged', {
+          metaChanged: true,
+          lock: { version: 3, hash: hash('a'), meta: { title: 'Going away', order: 2 } },
+        }),
+      ]),
+      dir,
+      { allowDelete: false, force: false },
+    )
+    expect(p.upserts[0].fullMeta).toBe(true)
+    expect(p.upserts[0].meta).toEqual({ order: 2 })
+  })
+
+  it('leaves the metadata partial when only the body changed', () => {
+    const dir = workingCopy()
+    const p = plan(
+      report([entry('docs/intro', 'local-change', { lock: { version: 3, hash: hash('a') } })]),
+      dir,
+      { allowDelete: false, force: false },
+    )
+    // Absent is "leave it as it is": a body push must not wipe a dashboard title.
+    expect(p.upserts[0].fullMeta).toBeUndefined()
+  })
+
   it('turns missing-local into a deletion under --allow-delete', () => {
     const dir = workingCopy()
     const entries = [entry('docs/gone', 'missing-local', { lock: { version: 2, hash: hash('b') } })]
@@ -287,6 +316,58 @@ describe('push', () => {
     })
     // The lock handed in is never mutated: the caller writes the one that comes back.
     expect(Object.keys(before)).toHaveLength(3)
+  })
+
+  it('clears on the server every field the sidecar dropped', async () => {
+    let sent: unknown
+    const { api } = client({
+      [BULK]: ({ body }): Answer => {
+        sent = body
+        return [
+          200,
+          { results: [{ key: 'docs/intro', locale: 'en-US', status: 'updated', version: 4 }] },
+        ]
+      },
+    })
+    const outcome = await push(
+      api,
+      'acme',
+      'main',
+      scope,
+      planned({
+        upserts: [
+          {
+            key: 'docs/intro',
+            locale: 'en-US',
+            type: 'md',
+            content: '# Hi',
+            meta: { order: 2 },
+            fullMeta: true,
+            baseHash: hash('a'),
+          },
+        ],
+      }),
+      { [lockKey('docs/intro', 'en-US')]: { version: 3, hash: hash('a'), meta: { title: 'Old' } } },
+    )
+    expect((sent as { documents: unknown[] }).documents[0]).toEqual({
+      key: 'docs/intro',
+      locale: 'en-US',
+      type: 'md',
+      content: '# Hi',
+      // Everything the sidecar no longer names, at the value that clears it.
+      title: null,
+      order: 2,
+      tags: [],
+      schema: null,
+      searchable: null,
+      baseHash: hash('a'),
+    })
+    // The server now matches the sidecar exactly, so the lock recording it is true.
+    expect(outcome.lock[lockKey('docs/intro', 'en-US')]).toEqual({
+      version: 4,
+      hash: contentHash('# Hi'),
+      meta: { order: 2 },
+    })
   })
 
   it('records an unchanged document too, because the server confirmed its version', async () => {
