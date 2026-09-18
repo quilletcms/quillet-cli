@@ -4,7 +4,7 @@ import { ApiError, CliError, DecisionError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { SyncScope } from '../config.js'
 import type { DiffEntry, DiffReport } from './diff.js'
-import { contentHash, metaPathFor, pathFor, type DocType, type Meta } from './layout.js'
+import { contentHash, localFile, metaPathFor, type DocType, type Meta } from './layout.js'
 import { lockKey, type Lock } from './lock.js'
 
 export type BulkResult = components['schemas']['BulkResult']
@@ -40,15 +40,6 @@ export const BATCH = 500
 const SCHEMAS = '_schemas/'
 
 const META_KEYS = ['title', 'order', 'tags', 'schema', 'searchable'] as const
-
-/** The document's file, found by the extension it actually has on disk. */
-function localFile(contentDir: string, key: string, locale: string) {
-  for (const type of ['json', 'md', 'text'] as DocType[]) {
-    const path = pathFor(contentDir, key, locale, type)
-    if (existsSync(path)) return { type, path }
-  }
-  return null
-}
 
 function readMeta(contentDir: string, key: string, locale: string): Meta | null {
   const path = metaPathFor(contentDir, key, locale)

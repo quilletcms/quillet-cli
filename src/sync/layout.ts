@@ -188,6 +188,19 @@ export function scanLocal(
   }
 }
 
+/** The file a document actually has on disk, found by trying the three extensions. */
+export function localFile(
+  contentDir: string,
+  key: string,
+  locale: string,
+): { type: DocType; path: string } | null {
+  for (const type of ['json', 'md', 'text'] as DocType[]) {
+    const path = pathFor(contentDir, key, locale, type)
+    if (existsSync(path)) return { type, path }
+  }
+  return null
+}
+
 /** The body as the hash and the API see it: a parsed object, or the string itself. */
 export function readBody(doc: LocalDoc): unknown {
   const text = readFileSync(doc.path, 'utf8')

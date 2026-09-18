@@ -1,0 +1,316 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createApi } from '../../src/api/client.js'
+import { CliError } from '../../src/api/errors.js'
+import type { SyncScope } from '../../src/config.js'
+import { contentHash, type DocType } from '../../src/sync/layout.js'
+import { lockKey, type Lock } from '../../src/sync/lock.js'
+import { pull } from '../../src/sync/pull.js'
+import { fakeApi, type Answer } from '../helpers/fake-api.js'
+
+const BASE = '/api/v1/projects/acme/envs/main'
+
+interface Remote {
+  key: string
+  locale: string
+  type: DocType
+  content: unknown
+  version: number
+  title?: string | null
+  order?: number
+  tags?: string[]
+  schema?: string | null
+  searchable?: boolean
+  searchableSource?: 'document' | 'folder'
+  /** Only a test that is about the guard sets this. */
+  hash?: string
+}
+
+const view = (d: Remote, withContent: boolean) => ({
+  key: d.key,
+  locale: d.locale,
+  type: d.type,
+  title: d.title ?? null,
+  order: d.order ?? 0,
+  tags: d.tags ?? [],
+  searchable: d.searchable ?? true,
+  searchableSource: d.searchableSource ?? 'folder',
+  schema: d.schema ?? null,
+  effectiveSchema: d.schema ?? null,
+  schemaSource: d.schema ? 'document' : null,
+  preview: null,
+  version: d.version,
+  contentHash: d.hash ?? contentHash(d.content),
+  publishedVersion: null,
+  createdBy: 'k',
+  createdAt: '2026-01-31T12:00:00.000Z',
+  updatedAt: '2026-01-31T12:00:00.000Z',
+  ...(withContent ? { content: d.content } : {}),
+})
+
+/** A fake CMS: a listing that pages, a body per key, and a schema list. */
+function server(docs: Remote[], schemas: string[] = []) {
+  const fake = fakeApi({
+    [`GET ${BASE}/documents`]: ({ url }): Answer => {
+      const prefix = url.searchParams.get('prefix') ?? ''
+      const locale = url.searchParams.get('locale')
+      const cursor = Number(url.searchParams.get('cursor') ?? '0')
+      const matching = docs.filter(
+        (d) =>
+          d.key.startsWith(prefix) &&
+          d.locale === locale &&
+          // The listing does not carry a folder's own `_index`: pull asks for those by key.
+          !d.key.endsWith('_index'),
+      )
+      const page = matching.slice(cursor, cursor + 2)
+      const next = cursor + 2 < matching.length ? String(cursor + 2) : null
+      return [200, { items: page.map((d) => view(d, false)), nextCursor: next }]
+    },
+    [`GET ${BASE}/schemas`]: (): Answer => [
+      200,
+      {
+        items: schemas.map((name) => ({
+          name,
+          version: 1,
+          publishedVersion: null,
+          documents: 0,
+          title: null,
+          fields: 1,
+          embeds: [],
+          singleton: false,
+          page: false,
+        })),
+      },
+    ],
+    [`GET ${BASE}/documents/*`]: ({ path, url }): Answer => {
+      const key = decodeURIComponent(path.slice(`${BASE}/documents/`.length))
+      const locale = url.searchParams.get('locale')
+      const found = docs.find((d) => d.key === key && d.locale === locale)
+      return found
+        ? [200, view(found, true)]
+        : [404, { error: 'not_found', message: `No document ${key}` }]
+    },
+  })
+  return {
+    api: createApi({
+      apiUrl: 'https://cms.test',
+      credential: { keyId: 'qk_test', secret: 'qs_test_secret' },
+      fetch: fake.fetch,
+      version: '0.1.0',
+    }),
+    calls: fake.calls,
+  }
+}
+
+function workingCopy(files: Record<string, string>) {
+  const dir = join(mkdtempSync(join(tmpdir(), 'quillet-pull-')), 'content')
+  for (const [rel, text] of Object.entries(files)) {
+    const path = join(dir, rel)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+  return dir
+}
+
+const docsScope: SyncScope[] = [{ prefix: 'docs/' }]
+const read = (dir: string, rel: string) => readFileSync(join(dir, rel), 'utf8')
+
+describe('pull', () => {
+  it('writes what the server holds, keeps local work, and records the API answer', async () => {
+    const dir = workingCopy({
+      'docs/intro.en-US.md': '# Hi',
+      'docs/keep.en-US.md': '# Mine',
+      'docs/clash.en-US.md': '# Local',
+      'docs/gone.en-US.md': '# Left',
+      'docs/brand-new.en-US.md': '# Never pushed',
+    })
+    const { api } = server([
+      { key: 'docs/intro', locale: 'en-US', type: 'md', content: '# Hello', version: 4 },
+      { key: 'docs/keep', locale: 'en-US', type: 'md', content: '# Old', version: 1 },
+      { key: 'docs/clash', locale: 'en-US', type: 'md', content: '# Remote', version: 2 },
+      {
+        key: 'docs/fresh',
+        locale: 'en-US',
+        type: 'json',
+        content: { a: 1 },
+        version: 1,
+        title: 'Fresh',
+        order: 3,
+        tags: ['x'],
+        schema: 'hero',
+        searchable: false,
+        searchableSource: 'document',
+      },
+      { key: 'docs/guides/start', locale: 'en-US', type: 'md', content: '# Start', version: 1 },
+      { key: 'docs/_index', locale: 'en-US', type: 'json', content: { title: 'Docs' }, version: 1 },
+      {
+        key: 'docs/guides/_index',
+        locale: 'en-US',
+        type: 'json',
+        content: { title: 'Guides' },
+        version: 1,
+      },
+    ])
+    const lock: Lock = {
+      [lockKey('docs/intro', 'en-US')]: { version: 3, hash: contentHash('# Hi') },
+      [lockKey('docs/keep', 'en-US')]: { version: 1, hash: contentHash('# Old') },
+      [lockKey('docs/clash', 'en-US')]: { version: 1, hash: contentHash('# Base') },
+      [lockKey('docs/gone', 'en-US')]: { version: 5, hash: contentHash('# Left') },
+    }
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], lock, { force: false })
+
+    expect(out.written.map((path) => path.replace(dir + '/', '')).sort()).toEqual([
+      'docs/_index.en-US.json',
+      'docs/fresh.en-US.json',
+      'docs/guides/_index.en-US.json',
+      'docs/guides/start.en-US.md',
+      'docs/intro.en-US.md',
+    ])
+    expect(read(dir, 'docs/intro.en-US.md')).toBe('# Hello')
+    expect(read(dir, 'docs/fresh.en-US.json')).toBe('{\n  "a": 1\n}\n')
+    expect(JSON.parse(read(dir, 'docs/fresh.en-US.meta.json'))).toEqual({
+      title: 'Fresh',
+      order: 3,
+      tags: ['x'],
+      schema: 'hero',
+      searchable: false,
+    })
+    // A folder's `_index` never appears in the listing, so it is asked for by key.
+    expect(JSON.parse(read(dir, 'docs/_index.en-US.json'))).toEqual({ title: 'Docs' })
+    expect(JSON.parse(read(dir, 'docs/guides/_index.en-US.json'))).toEqual({ title: 'Guides' })
+    // An inherited `searchable` is the folder's, not this document's: no sidecar for it.
+    expect(existsSync(join(dir, 'docs', 'intro.en-US.meta.json'))).toBe(false)
+
+    // Local work is left exactly as it was.
+    expect(read(dir, 'docs/keep.en-US.md')).toBe('# Mine')
+    expect(read(dir, 'docs/clash.en-US.md')).toBe('# Local')
+    expect(read(dir, 'docs/gone.en-US.md')).toBe('# Left')
+    expect(out.removed).toEqual([])
+    expect(out.kept.map((entry) => [entry.key, entry.status]).sort()).toEqual([
+      ['docs/brand-new', 'new-local'],
+      ['docs/clash', 'conflict'],
+      ['docs/gone', 'remote-change'],
+      ['docs/keep', 'local-change'],
+    ])
+
+    // The lock records the server's version and the server's hash, never a local one.
+    expect(out.lock[lockKey('docs/intro', 'en-US')]).toEqual({
+      version: 4,
+      hash: contentHash('# Hello'),
+    })
+    expect(out.lock[lockKey('docs/fresh', 'en-US')]).toEqual({
+      version: 1,
+      hash: contentHash({ a: 1 }),
+    })
+    // Nothing the pull left alone moved in the lock.
+    expect(out.lock[lockKey('docs/keep', 'en-US')]).toEqual(lock[lockKey('docs/keep', 'en-US')])
+    expect(out.lock[lockKey('docs/clash', 'en-US')]).toEqual(lock[lockKey('docs/clash', 'en-US')])
+    expect(out.lock[lockKey('docs/gone', 'en-US')]).toEqual(lock[lockKey('docs/gone', 'en-US')])
+  })
+
+  it('under --force overwrites local work and removes what the server dropped', async () => {
+    const dir = workingCopy({
+      'docs/clash.en-US.md': '# Local',
+      'docs/gone.en-US.md': '# Left',
+      'docs/brand-new.en-US.md': '# Never pushed',
+    })
+    const { api } = server([
+      { key: 'docs/clash', locale: 'en-US', type: 'md', content: '# Remote', version: 2 },
+    ])
+    const lock: Lock = {
+      [lockKey('docs/clash', 'en-US')]: { version: 1, hash: contentHash('# Base') },
+      [lockKey('docs/gone', 'en-US')]: { version: 5, hash: contentHash('# Left') },
+    }
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], lock, { force: true })
+    expect(read(dir, 'docs/clash.en-US.md')).toBe('# Remote')
+    expect(out.removed).toEqual([join(dir, 'docs', 'gone.en-US.md')])
+    expect(existsSync(join(dir, 'docs', 'gone.en-US.md'))).toBe(false)
+    expect(out.lock[lockKey('docs/gone', 'en-US')]).toBeUndefined()
+    // A file that was never pushed is local work, not a server deletion: --force keeps it.
+    expect(existsSync(join(dir, 'docs', 'brand-new.en-US.md'))).toBe(true)
+    expect(out.kept.map((entry) => entry.key)).toEqual(['docs/brand-new'])
+  })
+
+  it('pulls each locale a scope entry names, and no other', async () => {
+    const dir = workingCopy({})
+    const { api, calls } = server([
+      { key: 'landing/hero', locale: 'en-US', type: 'json', content: { a: 1 }, version: 1 },
+      { key: 'landing/hero', locale: 'de-DE', type: 'json', content: { a: 2 }, version: 1 },
+      { key: 'landing/hero', locale: 'fr-FR', type: 'json', content: { a: 3 }, version: 1 },
+    ])
+    const scope: SyncScope[] = [{ prefix: 'landing/', locales: ['en-US', 'de-DE'] }]
+    const out = await pull(
+      api,
+      'acme',
+      'main',
+      dir,
+      scope,
+      ['en-US', 'de-DE', 'fr-FR'],
+      {},
+      { force: false },
+    )
+    expect(out.written.map((path) => path.replace(dir + '/', '')).sort()).toEqual([
+      'landing/hero.de-DE.json',
+      'landing/hero.en-US.json',
+    ])
+    expect(existsSync(join(dir, 'landing', 'hero.fr-FR.json'))).toBe(false)
+    expect(Object.keys(out.lock).sort()).toEqual([
+      lockKey('landing/hero', 'de-DE'),
+      lockKey('landing/hero', 'en-US'),
+    ])
+    // Two listings, one per locale the scope entry names, and never one for fr-FR.
+    expect(calls.filter((c) => c.path === `${BASE}/documents`)).toHaveLength(2)
+  })
+
+  it('fetches every component the environment has when the scope names _schemas/', async () => {
+    const dir = workingCopy({})
+    const { api } = server(
+      [
+        {
+          key: '_schemas/hero',
+          locale: 'en-US',
+          type: 'json',
+          content: { type: 'object' },
+          version: 2,
+        },
+      ],
+      ['hero', 'absent'],
+    )
+    const out = await pull(
+      api,
+      'acme',
+      'main',
+      dir,
+      [{ prefix: '_schemas/' }],
+      ['en-US'],
+      {},
+      { force: false },
+    )
+    expect(out.written.map((path) => path.replace(dir + '/', ''))).toEqual([
+      '_schemas/hero.en-US.json',
+    ])
+    expect(out.lock[lockKey('_schemas/hero', 'en-US')]).toEqual({
+      version: 2,
+      hash: contentHash({ type: 'object' }),
+    })
+  })
+
+  it('refuses a body whose hash is not the hash the server reported, naming the key', async () => {
+    const dir = workingCopy({})
+    const { api } = server([
+      {
+        key: 'docs/intro',
+        locale: 'en-US',
+        type: 'md',
+        content: '# Hi',
+        version: 1,
+        hash: 'f'.repeat(64),
+      },
+    ])
+    const failed = pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
+    await expect(failed).rejects.toThrow(CliError)
+    await expect(failed).rejects.toThrow('docs/intro (en-US)')
+  })
+})
