@@ -157,6 +157,89 @@ describe('scan, read, write', () => {
   })
 })
 
+describe('the reserved shapes and dotted keys', () => {
+  it('carries components, singletons and folder settings both ways', () => {
+    expect(pathFor('content', '_schemas/hero', 'en-US', 'json')).toBe(
+      join('content', '_schemas', 'hero.en-US.json'),
+    )
+    expect(pathFor('content', '_singletons/settings', 'en-US', 'json')).toBe(
+      join('content', '_singletons', 'settings.en-US.json'),
+    )
+    expect(pathFor('content', 'docs/_index', 'en-US', 'json')).toBe(
+      join('content', 'docs', '_index.en-US.json'),
+    )
+    // The environment root's own settings sit at the top of the content directory.
+    expect(pathFor('content', '_index', 'en-US', 'json')).toBe(join('content', '_index.en-US.json'))
+    expect(parsePath('content', join('content', '_schemas', 'hero.en-US.json'))).toEqual({
+      key: '_schemas/hero',
+      locale: 'en-US',
+      type: 'json',
+    })
+    expect(parsePath('content', join('content', '_singletons', 'settings.en-US.json'))).toEqual({
+      key: '_singletons/settings',
+      locale: 'en-US',
+      type: 'json',
+    })
+    expect(parsePath('content', join('content', '_index.en-US.json'))).toEqual({
+      key: '_index',
+      locale: 'en-US',
+      type: 'json',
+    })
+    // A folder is not a document: `_schemas` and `_singletons` name no body of their own.
+    expect(parsePath('content', join('content', '_schemas.en-US.json'))).toBeNull()
+    expect(parsePath('content', join('content', '_singletons.en-US.json'))).toBeNull()
+    // `_index` is a folder's settings, so it is only ever the last segment.
+    expect(parsePath('content', join('content', 'docs', '_index', 'a.en-US.json'))).toBeNull()
+  })
+
+  it('accepts a dotted segment, which the CMS key grammar allows', () => {
+    expect(pathFor('content', 'docs/v1.2/intro', 'en-US', 'md')).toBe(
+      join('content', 'docs', 'v1.2', 'intro.en-US.md'),
+    )
+    expect(parsePath('content', join('content', 'docs', 'v1.2', 'intro.en-US.md'))).toEqual({
+      key: 'docs/v1.2/intro',
+      locale: 'en-US',
+      type: 'md',
+    })
+    expect(parsePath('content', join('content', 'docs', 'release.notes.en-US.md'))).toEqual({
+      key: 'docs/release.notes',
+      locale: 'en-US',
+      type: 'md',
+    })
+  })
+
+  it('scans components, singletons and folder settings into documents', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    mkdirSync(join(dir, '_schemas'), { recursive: true })
+    mkdirSync(join(dir, '_singletons'), { recursive: true })
+    mkdirSync(join(dir, 'docs', 'guides'), { recursive: true })
+    writeFileSync(join(dir, '_schemas', 'hero.en-US.json'), '{"type":"object"}')
+    writeFileSync(join(dir, '_singletons', 'settings.en-US.json'), '{"a":1}')
+    writeFileSync(join(dir, '_index.en-US.json'), '{"title":"Root"}')
+    writeFileSync(join(dir, 'docs', '_index.en-US.json'), '{"title":"Docs"}')
+    writeFileSync(join(dir, 'docs', 'guides', '_index.en-US.json'), '{"title":"Guides"}')
+    writeFileSync(join(dir, 'docs', 'v1.2.en-US.md'), 'dotted')
+    const scope = [{ prefix: '_schemas/' }, { prefix: '_singletons/' }, { prefix: 'docs/' }]
+    expect(scanLocal(dir, scope).docs.map((d) => d.key)).toEqual([
+      '_schemas/hero',
+      '_singletons/settings',
+      'docs/_index',
+      'docs/guides/_index',
+      'docs/v1.2',
+    ])
+    // The root `_index` belongs to no prefix, so a scope of folders leaves it alone.
+    expect(scanLocal(dir, scope).ignored).toEqual([join(dir, '_index.en-US.json')])
+  })
+
+  it('takes _schemas/ and _singletons/ as scope prefixes, and _index under a folder', () => {
+    const scope = [{ prefix: '_schemas/' }, { prefix: 'docs/' }]
+    expect(inScope('_schemas/hero', 'en-US', scope)).toBe(true)
+    expect(inScope('_singletons/settings', 'en-US', scope)).toBe(false)
+    expect(inScope('docs/_index', 'en-US', scope)).toBe(true)
+    expect(inScope('docs/guides/_index', 'en-US', scope)).toBe(true)
+  })
+})
+
 describe('canonical and contentHash', () => {
   it('matches the CMS rule: sorted object keys, ordered arrays, undefined token', () => {
     expect(canonical({ b: 1, a: [2, { d: 1, c: 2 }] })).toBe('{"a":[2,{"c":2,"d":1}],"b":1}')
