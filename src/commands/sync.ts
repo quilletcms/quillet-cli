@@ -49,19 +49,38 @@ function summarise(report: DiffReport): string {
   return `${local} changed locally, ${remote} on the server, ${one(c.conflict, 'conflict')}, ${c.unchanged} unchanged.`
 }
 
+const idOf = (e: { key: string; locale: string }) => `${e.key}\t${e.locale}`
+
+/**
+ * What `plan()` carries with no flags, for `diff` and `status`, which have none.
+ *
+ * They cannot ask the plan itself: building one reads and parses every changed file,
+ * which is work a read-only command has no business doing and a refusal it has no
+ * business raising. This mirrors the three verdicts `plan()` upserts by default.
+ */
+const carriedByDefault = (entry: DiffEntry): boolean =>
+  entry.status === 'unchanged' || entry.status === 'local-change' || entry.status === 'new-local'
+
 /**
  * The one thing a hash comparison cannot see.
  *
  * The CMS hashes a document's body and nothing else, so an edit to a sidecar is
  * invisible to `sync/diff`. The CLI compares it against the lock and says so — and
- * says whether this push will actually carry it, because for a document that has
- * also moved on the server it will not.
+ * says whether this push will actually carry it.
+ *
+ * `carries` answers that, and `push` answers it from the plan it is about to send,
+ * not from the verdict: `--force` turns a conflict into an upsert, and a `new-local`
+ * document goes up like any other, so a rule read off the status alone tells people
+ * their metadata is staying behind when it is on its way.
  */
-function metaNotes(report: DiffReport): Array<{ entry: DiffEntry; note: string; sent: boolean }> {
+function metaNotes(
+  report: DiffReport,
+  carries: (entry: DiffEntry) => boolean = carriedByDefault,
+): Array<{ entry: DiffEntry; note: string; sent: boolean }> {
   return report.entries
     .filter((entry) => entry.metaChanged)
     .map((entry) => {
-      const sent = entry.status === 'unchanged' || entry.status === 'local-change'
+      const sent = carries(entry)
       const where = `${entry.key} (${entry.locale})`
       return {
         entry,
@@ -220,9 +239,9 @@ async function status(ctx: Context): Promise<void> {
 
 /** `+ create`, `~ update`, `- delete`, `! conflict`, `. skipped`, as §7.5 prints them. */
 function printPlan(ctx: Context, planned: PushPlan, found: DiffReport): void {
-  const status = new Map(found.entries.map((e) => [`${e.key}\t${e.locale}`, e.status]))
+  const status = new Map(found.entries.map((e) => [idOf(e), e.status]))
   for (const upsert of planned.upserts) {
-    const was = status.get(`${upsert.key}\t${upsert.locale}`)
+    const was = status.get(idOf(upsert))
     const verb = was === 'new-local' ? '+ create' : '~ update'
     ctx.out.raw(`${verb} ${upsert.key} (${upsert.locale})\n`)
   }
@@ -248,10 +267,12 @@ async function push(
   })
   warnIgnored(ctx, root, found.ignored)
   // Only the ones this push will not carry: somebody running `push` straight off
-  // should not be told nothing about a metadata edit that is staying put.
+  // should not be told nothing about a metadata edit that is staying put. What it
+  // carries is the plan above, flags and all.
+  const going = new Set(planned.upserts.map(idOf))
   warnMeta(
     ctx,
-    metaNotes(found).filter((note) => !note.sent),
+    metaNotes(found, (entry) => going.has(idOf(entry))).filter((note) => !note.sent),
   )
 
   if (options.dryRun) {
