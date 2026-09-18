@@ -1,11 +1,25 @@
 import { must, type Api } from '../api/client.js'
 import type { SyncScope } from '../config.js'
-import { contentHash, inScope, readBody, scanLocal } from './layout.js'
+import { canonical, contentHash, readBody, readMeta, scanLocal, type Meta } from './layout.js'
 import { lockKey, type Lock, type LockEntry } from './lock.js'
 
-/** The six standings of the CMS design §7.3 table. */
+/**
+ * The six standings the API answers with, and one the CLI derives.
+ *
+ * `remote-new` is not a wire verdict. The API answers `missing-local` for every
+ * document it holds that the request did not mention, which is two different
+ * situations: one this checkout synced and someone then deleted locally, and one
+ * that was created on the server and this checkout has never seen. Only the lock
+ * tells them apart, and only the CLI has the lock — so the split happens here.
+ */
 export type Verdict =
-  'unchanged' | 'local-change' | 'remote-change' | 'conflict' | 'new-local' | 'missing-local'
+  | 'unchanged'
+  | 'local-change'
+  | 'remote-change'
+  | 'conflict'
+  | 'new-local'
+  | 'missing-local'
+  | 'remote-new'
 
 export const VERDICTS: Verdict[] = [
   'unchanged',
@@ -14,6 +28,7 @@ export const VERDICTS: Verdict[] = [
   'conflict',
   'new-local',
   'missing-local',
+  'remote-new',
 ]
 
 /** One document's standing, with everything `push` and `pull` need to act on it. */
@@ -25,6 +40,11 @@ export interface DiffEntry {
   remoteVersion: number | null
   remoteHash: string | null
   lock: LockEntry | null
+  /**
+   * Whether the sidecar says something other than what the lock recorded. Outside
+   * the content hash by the CMS's rule, so it is carried beside the verdict.
+   */
+  metaChanged: boolean
 }
 
 export interface DiffReport {
@@ -33,9 +53,17 @@ export interface DiffReport {
   counts: Record<Verdict, number>
 }
 
+/** Two sidecars say the same thing when their fields do, whatever order they are in. */
+export const sameMeta = (a: Meta | null, b: Meta | null): boolean =>
+  canonical(a ?? null) === canonical(b ?? null)
+
 /**
- * The three-way comparison: the working copy, the lock and the server. The server
- * decides every verdict — the CLI only says what it holds and what it last agreed to.
+ * The three-way comparison: the working copy, the lock and the server.
+ *
+ * The request carries exactly the files that exist locally, and the scope. That is
+ * what makes the answer meaningful: the API reads "in the scope and not in this list"
+ * as "the client does not have it", so a document the lock knows and the working copy
+ * no longer holds must be left out for the server to report it at all.
  */
 export async function diff(
   api: Api,
@@ -47,6 +75,9 @@ export async function diff(
 ): Promise<DiffReport> {
   const { docs, ignored } = scanLocal(contentDir, scope)
   const localHash = new Map(docs.map((d) => [lockKey(d.key, d.locale), contentHash(readBody(d))]))
+  const localMeta = new Map(
+    docs.map((d) => [lockKey(d.key, d.locale), readMeta(contentDir, d.key, d.locale)]),
+  )
   const documents = docs.map((d) => {
     const entry = lock[lockKey(d.key, d.locale)]
     return {
@@ -56,19 +87,6 @@ export async function diff(
       ...(entry ? { lockHash: entry.hash, lockVersion: entry.version } : {}),
     }
   })
-  // A document the lock knows and the working copy no longer holds is still sent, or
-  // the server has nothing to answer `missing-local` about (CMS design §7.3).
-  for (const [id, entry] of Object.entries(lock)) {
-    const [key, locale] = id.split('\t')
-    if (localHash.has(id) || !inScope(key, locale, scope)) continue
-    documents.push({
-      key,
-      locale,
-      hash: entry.hash,
-      lockHash: entry.hash,
-      lockVersion: entry.version,
-    })
-  }
   documents.sort((a, b) => a.key.localeCompare(b.key) || a.locale.localeCompare(b.locale))
 
   const res = must(
@@ -77,15 +95,24 @@ export async function diff(
       body: { scope, documents },
     }),
   )
-  const entries: DiffEntry[] = res.results.map((r) => ({
-    key: r.key,
-    locale: r.locale,
-    status: r.status,
-    localHash: localHash.get(lockKey(r.key, r.locale)) ?? null,
-    remoteVersion: r.remoteVersion,
-    remoteHash: r.remoteHash,
-    lock: lock[lockKey(r.key, r.locale)] ?? null,
-  }))
+  const entries: DiffEntry[] = res.results.map((r) => {
+    const id = lockKey(r.key, r.locale)
+    const entry = lock[id] ?? null
+    // `missing-local` with nothing in the lock is a document this checkout never
+    // managed: it is the server's, not a deletion of ours, and must never be pushed
+    // away. With a lock entry it is exactly what it says.
+    const status: Verdict = r.status === 'missing-local' && !entry ? 'remote-new' : r.status
+    return {
+      key: r.key,
+      locale: r.locale,
+      status,
+      localHash: localHash.get(id) ?? null,
+      remoteVersion: r.remoteVersion,
+      remoteHash: r.remoteHash,
+      lock: entry,
+      metaChanged: localMeta.has(id) && !sameMeta(localMeta.get(id) ?? null, entry?.meta ?? null),
+    }
+  })
   entries.sort((a, b) => a.key.localeCompare(b.key) || a.locale.localeCompare(b.locale))
   const counts = Object.fromEntries(
     VERDICTS.map((v) => [v, entries.filter((e) => e.status === v).length]),

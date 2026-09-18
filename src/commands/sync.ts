@@ -14,7 +14,7 @@ import {
 } from '../config.js'
 import type { CommandGroup, Context } from '../main.js'
 import { diff, type DiffReport, type Verdict } from '../sync/diff.js'
-import { scanLocal } from '../sync/layout.js'
+import { scanLocal, validPrefix } from '../sync/layout.js'
 import { readLock, writeLock } from '../sync/lock.js'
 import { plan, push as pushPlan, type PushPlan } from '../sync/push.js'
 import { pull as pullDocuments } from '../sync/pull.js'
@@ -24,8 +24,9 @@ const GROUPS: Array<[Verdict, string]> = [
   ['conflict', 'Changed on both sides'],
   ['local-change', 'Changed locally'],
   ['new-local', 'New locally'],
-  ['missing-local', 'Missing locally'],
+  ['missing-local', 'Deleted locally'],
   ['remote-change', 'Changed on the server'],
+  ['remote-new', 'New on the server'],
 ]
 
 /** At most this many documents in one `publish` call. */
@@ -44,7 +45,23 @@ const one = (count: number, word: string) => `${count} ${word}${count === 1 ? ''
 function summarise(report: DiffReport): string {
   const c = report.counts
   const local = c['local-change'] + c['new-local'] + c['missing-local']
-  return `${local} changed locally, ${c['remote-change']} on the server, ${one(c.conflict, 'conflict')}, ${c.unchanged} unchanged.`
+  const remote = c['remote-change'] + c['remote-new']
+  return `${local} changed locally, ${remote} on the server, ${one(c.conflict, 'conflict')}, ${c.unchanged} unchanged.`
+}
+
+/**
+ * The one thing a hash comparison cannot see. The CMS hashes a document's body and
+ * nothing else, so a sidecar edit is invisible to `sync/diff`; the CLI compares it
+ * against the lock and says so, caveat included.
+ */
+function warnMeta(ctx: Context, report: DiffReport): void {
+  if (ctx.flags.json) return
+  const changed = report.entries.filter((e) => e.metaChanged)
+  if (!changed.length) return
+  const names = changed.map((e) => `${e.key} (${e.locale})`).join(', ')
+  ctx.out.warn(
+    `sidecar metadata differs from the lock for ${names} — push sends it, but a field removed from a sidecar cannot be cleared on the server`,
+  )
 }
 
 /** Every locale the project has, for a scope entry that narrows to none of its own. */
@@ -114,6 +131,15 @@ async function init(
   if (!prefixes.length) {
     throw new UsageError('Which folders should this repository manage? Pass --scope docs/.')
   }
+  // Checked before it is written: a prefix the loader will refuse turns every later
+  // command in this repository into a config error nobody asked for.
+  for (const prefix of prefixes) {
+    if (!validPrefix(prefix)) {
+      throw new UsageError(
+        `--scope ${prefix} is not a folder path — use lowercase segments like docs/ or docs/guides/`,
+      )
+    }
+  }
   const locales = options.locales
     ?.split(',')
     .map((l) => l.trim())
@@ -158,6 +184,7 @@ async function runDiff(ctx: Context): Promise<void> {
     }
   }
   warnIgnored(ctx, root, found.ignored)
+  warnMeta(ctx, found)
   if (!ctx.flags.json) ctx.out.done(summarise(found))
   if (found.counts.conflict) {
     throw new DecisionError(
@@ -168,6 +195,7 @@ async function runDiff(ctx: Context): Promise<void> {
 
 async function status(ctx: Context): Promise<void> {
   const { report: found } = await report(ctx)
+  warnMeta(ctx, found)
   ctx.out.done(summarise(found), found.counts)
   if (found.counts.conflict) {
     throw new DecisionError(
@@ -214,9 +242,17 @@ async function push(
     )
   }
 
-  const outcome = await pushPlan(ctx.api(), ctx.project(), ctx.env(), sync.scope, planned, lock)
-  // The lock is what the API answered, written before anything else can fail.
-  writeLock(root, outcome.lock)
+  // Every batch is its own transaction, so the lock is written as each one lands:
+  // a push that fails on its third batch has really written the first two.
+  const outcome = await pushPlan(
+    ctx.api(),
+    ctx.project(),
+    ctx.env(),
+    sync.scope,
+    planned,
+    lock,
+    (written) => writeLock(root, written),
+  )
 
   const live = outcome.results.filter((r) => r.status === 'created' || r.status === 'updated')
   const published: Array<{ key: string; locale: string }> = []
@@ -259,8 +295,14 @@ async function pull(ctx: Context, options: { force?: boolean }, prelude?: string
   )
   writeLock(root, out.lock)
   if (ctx.flags.json) {
-    return ctx.out.json({ written: out.written, kept: out.kept, removed: out.removed })
+    return ctx.out.json({
+      written: out.written,
+      kept: out.kept,
+      removed: out.removed,
+      problems: out.problems,
+    })
   }
+  for (const problem of out.problems) ctx.out.warn(problem)
   for (const path of out.written) ctx.out.raw(`wrote ${relative(root, path)}\n`)
   for (const entry of out.kept) {
     ctx.out.raw(`kept ${entry.key} (${entry.locale}) — ${entry.status}\n`)

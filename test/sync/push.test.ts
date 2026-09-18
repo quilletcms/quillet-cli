@@ -8,7 +8,7 @@ import type { DiffEntry, DiffReport, Verdict } from '../../src/sync/diff.js'
 import { contentHash } from '../../src/sync/layout.js'
 import { lockKey, type Lock } from '../../src/sync/lock.js'
 import { plan, push, type PushPlan } from '../../src/sync/push.js'
-import { fakeApi, type Route } from '../helpers/fake-api.js'
+import { fakeApi, type Answer, type Route } from '../helpers/fake-api.js'
 
 const BULK = 'POST /api/v1/projects/acme/envs/main/sync/bulk'
 const scope = [{ prefix: 'docs/' }]
@@ -22,6 +22,7 @@ const entry = (key: string, status: Verdict, over: Partial<DiffEntry> = {}): Dif
   remoteVersion: null,
   remoteHash: null,
   lock: null,
+  metaChanged: false,
   ...over,
 })
 
@@ -35,6 +36,7 @@ const report = (entries: DiffEntry[]): DiffReport => ({
     conflict: 0,
     'new-local': 0,
     'missing-local': 0,
+    'remote-new': 0,
   },
 })
 
@@ -70,6 +72,8 @@ describe('plan', () => {
       entry('docs/clash', 'conflict', { lock: { version: 1, hash: hash('c') } }),
       entry('docs/theirs', 'remote-change'),
       entry('docs/same', 'unchanged'),
+      // The server's own document, which this checkout has never managed.
+      entry('docs/theirs-new', 'remote-new'),
     ]
     const p = plan(report(entries), dir, { allowDelete: false, force: false })
     expect(p.upserts).toEqual([
@@ -93,7 +97,42 @@ describe('plan', () => {
     // Without --allow-delete a document gone from the working copy is left alone.
     expect(p.deletions).toEqual([])
     expect(p.conflicts.map((e) => e.key)).toEqual(['docs/clash'])
-    expect(p.skipped.map((e) => e.key).sort()).toEqual(['docs/gone', 'docs/same', 'docs/theirs'])
+    expect(p.skipped.map((e) => e.key).sort()).toEqual([
+      'docs/gone',
+      'docs/same',
+      'docs/theirs',
+      'docs/theirs-new',
+    ])
+  })
+
+  it('never deletes a remote-new document, even with --allow-delete --force', () => {
+    const dir = workingCopy()
+    const p = plan(report([entry('docs/theirs', 'remote-new')]), dir, {
+      allowDelete: true,
+      force: true,
+    })
+    expect(p.deletions).toEqual([])
+    expect(p.upserts).toEqual([])
+    expect(p.skipped.map((e) => e.key)).toEqual(['docs/theirs'])
+  })
+
+  it('sends an unchanged document whose sidecar moved, and skips one whose did not', () => {
+    const dir = workingCopy()
+    const p = plan(
+      report([
+        entry('docs/intro', 'unchanged', {
+          metaChanged: true,
+          lock: { version: 3, hash: hash('a') },
+        }),
+        entry('docs/hero', 'unchanged', { lock: { version: 1, hash: hash('d') } }),
+      ]),
+      dir,
+      { allowDelete: false, force: false },
+    )
+    expect(p.upserts.map((u) => [u.key, u.meta, u.baseHash])).toEqual([
+      ['docs/intro', { title: 'Intro', order: 2 }, hash('a')],
+    ])
+    expect(p.skipped.map((e) => e.key)).toEqual(['docs/hero'])
   })
 
   it('turns missing-local into a deletion under --allow-delete', () => {
@@ -237,7 +276,13 @@ describe('push', () => {
     })
     expect(outcome.results).toHaveLength(4)
     expect(outcome.lock).toEqual({
-      [lockKey('docs/intro', 'en-US')]: { version: 4, hash: contentHash('# Hi') },
+      // The sidecar's fields are recorded beside the hash: the CMS hashes only the
+      // body, so this is the only record of what the sidecar said at the last sync.
+      [lockKey('docs/intro', 'en-US')]: {
+        version: 4,
+        hash: contentHash('# Hi'),
+        meta: { title: 'Intro', order: 2, tags: ['a'], searchable: false },
+      },
       [lockKey('docs/hero', 'en-US')]: { version: 1, hash: contentHash({ title: 'T' }) },
     })
     // The lock handed in is never mutated: the caller writes the one that comes back.
@@ -360,6 +405,60 @@ describe('push', () => {
     expect(bodies[0].deletions ?? []).toEqual([])
     expect(bodies[1].documents?.map((d) => d.key)).toEqual(['docs/intro', '_singletons/settings'])
     expect(bodies[1].deletions?.map((d) => d.key)).toEqual(['docs/gone'])
+  })
+
+  it('keeps the batches that committed when a later one is refused', async () => {
+    const seen: Lock[] = []
+    let call = 0
+    const { api } = client({
+      [BULK]: ({ body }): Answer => {
+        call += 1
+        const sent = body as { documents: { key: string }[] }
+        if (call === 2) {
+          return [
+            409,
+            {
+              error: 'base_mismatch',
+              message: 'Moved on.',
+              conflicts: [
+                { key: sent.documents[0].key, locale: 'en-US', remoteVersion: 9, remoteHash: null },
+              ],
+            },
+          ]
+        }
+        return [
+          200,
+          {
+            results: sent.documents.map((d, i) => ({
+              key: d.key,
+              locale: 'en-US',
+              status: 'created',
+              version: i + 1,
+            })),
+          },
+        ]
+      },
+    })
+    const upserts = Array.from({ length: 501 }, (_, i) => ({
+      key: `docs/d${String(i).padStart(3, '0')}`,
+      locale: 'en-US',
+      type: 'json' as const,
+      content: { n: i },
+      meta: null,
+      baseHash: null,
+    }))
+    const failed = push(api, 'acme', 'main', scope, planned({ upserts }), {}, (lock) => {
+      seen.push(lock)
+    })
+    const error = await failed.catch((e: unknown) => e as DecisionError & { partialLock?: Lock })
+    expect(error).toBeInstanceOf(DecisionError)
+    expect((error as DecisionError).exitCode).toBe(3)
+    // Each sync/bulk call is its own transaction: batch one really happened.
+    expect(seen).toHaveLength(1)
+    expect(Object.keys(seen[0])).toHaveLength(500)
+    expect(Object.keys((error as { partialLock?: Lock }).partialLock ?? {})).toHaveLength(500)
+    expect((error as DecisionError).message).toContain('Batch 2 of 2 was refused')
+    expect((error as DecisionError).message).toContain('before it went through')
   })
 
   it('turns a 409 base_mismatch into a decision and leaves the lock untouched', async () => {

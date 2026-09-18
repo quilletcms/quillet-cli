@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { UsageError } from '../../src/api/errors.js'
 import {
   canonical,
   contentHash,
@@ -11,6 +12,7 @@ import {
   pathFor,
   readBody,
   scanLocal,
+  validPrefix,
   writeDoc,
 } from '../../src/sync/layout.js'
 
@@ -237,6 +239,53 @@ describe('the reserved shapes and dotted keys', () => {
     expect(inScope('_singletons/settings', 'en-US', scope)).toBe(false)
     expect(inScope('docs/_index', 'en-US', scope)).toBe(true)
     expect(inScope('docs/guides/_index', 'en-US', scope)).toBe(true)
+  })
+})
+
+describe('two files for one document', () => {
+  it('refuses rather than picking one, naming both paths', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    writeFileSync(join(dir, 'docs', 'intro.en-US.json'), '{}')
+    writeFileSync(join(dir, 'docs', 'intro.en-US.md'), '# Hi')
+    // Left to itself, `diff` would hash one and `push` would upload the other.
+    expect(() => scanLocal(dir, [{ prefix: 'docs/' }])).toThrow(UsageError)
+    expect(() => scanLocal(dir, [{ prefix: 'docs/' }])).toThrow(
+      /two files for docs\/intro \(en-US\)/,
+    )
+    expect(() => scanLocal(dir, [{ prefix: 'docs/' }])).toThrow(/intro\.en-US\.json/)
+    expect(() => scanLocal(dir, [{ prefix: 'docs/' }])).toThrow(/intro\.en-US\.md/)
+  })
+})
+
+describe('writeDoc on a body the file cannot hold', () => {
+  it('refuses a non-string md or text body rather than writing [object Object]', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    expect(() => writeDoc(dir, 'docs/a', 'en-US', 'md', { title: 'T' }, null)).toThrow(
+      'docs/a (en-US) is a md document, so its body must be a string, not object',
+    )
+    expect(() => writeDoc(dir, 'docs/b', 'en-US', 'text', 3, null)).toThrow('not number')
+    expect(() => writeDoc(dir, 'docs/c', 'en-US', 'text', null, null)).toThrow('not null')
+    expect(existsSync(join(dir, 'docs', 'a.en-US.md'))).toBe(false)
+    // A json document takes any body at all.
+    expect(() => writeDoc(dir, 'docs/d', 'en-US', 'json', { title: 'T' }, null)).not.toThrow()
+  })
+})
+
+describe('validPrefix', () => {
+  it('accepts a folder path and the two reserved roots, and refuses the rest', () => {
+    expect(validPrefix('docs/')).toBe(true)
+    expect(validPrefix('docs/guides/')).toBe(true)
+    expect(validPrefix('docs/v1.2/')).toBe(true)
+    expect(validPrefix('_schemas/')).toBe(true)
+    expect(validPrefix('_singletons/')).toBe(true)
+    expect(validPrefix('docs')).toBe(false)
+    expect(validPrefix('/')).toBe(false)
+    expect(validPrefix('Docs/')).toBe(false)
+    expect(validPrefix('docs//guides/')).toBe(false)
+    expect(validPrefix('../')).toBe(false)
+    expect(validPrefix('docs/_schemas/')).toBe(false)
+    expect(validPrefix('_private/')).toBe(false)
   })
 })
 

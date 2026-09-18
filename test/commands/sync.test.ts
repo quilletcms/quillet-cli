@@ -65,6 +65,8 @@ describe('diff', () => {
         'content/docs/clash.en-US.md': '# Local',
         'content/docs/stray.txt': 'x',
       },
+      // `docs/old` was synced and then deleted locally; `docs/theirs` never was.
+      lock: { [lockKey('docs/old', 'en-US')]: { version: 2, hash: contentHash('# Old') } },
     })
     const shell = io(
       root,
@@ -73,6 +75,7 @@ describe('diff', () => {
         result('docs/clash', 'conflict', { remoteVersion: 7 }),
         result('docs/fresh', 'remote-change', { remoteVersion: 2 }),
         result('docs/old', 'missing-local'),
+        result('docs/theirs', 'missing-local', { remoteVersion: 1 }),
         result('docs/new', 'new-local'),
         result('docs/same', 'unchanged'),
       ]),
@@ -85,8 +88,12 @@ describe('diff', () => {
     expect(out.indexOf('docs/intro')).toBeLessThan(out.indexOf('docs/new'))
     expect(out.indexOf('docs/new')).toBeLessThan(out.indexOf('docs/old'))
     expect(out.indexOf('docs/old')).toBeLessThan(out.indexOf('docs/fresh'))
+    expect(out.indexOf('docs/fresh')).toBeLessThan(out.indexOf('docs/theirs'))
+    expect(out).toContain('Deleted locally:')
+    // A document the lock never knew is the server's, not a deletion of ours.
+    expect(out).toContain('New on the server:')
     expect(out).not.toContain('docs/same')
-    expect(out).toContain('3 changed locally, 1 on the server, 1 conflict, 1 unchanged.')
+    expect(out).toContain('3 changed locally, 2 on the server, 1 conflict, 1 unchanged.')
     expect(stderrOf(shell)).toContain('stray.txt')
   })
 
@@ -98,6 +105,41 @@ describe('diff', () => {
     expect(report.counts.unchanged).toBe(1)
     expect(report.entries[0].key).toBe('docs/intro')
     expect(report.ignored).toEqual([])
+  })
+
+  it('warns that a sidecar moved, which the body hash cannot see', async () => {
+    const root = repo({
+      files: {
+        'content/docs/intro.en-US.md': '# Hi',
+        'content/docs/intro.en-US.meta.json': '{"title":"New title"}',
+      },
+      lock: {
+        [lockKey('docs/intro', 'en-US')]: {
+          version: 3,
+          hash: contentHash('# Hi'),
+          meta: { title: 'Old title' },
+        },
+      },
+    })
+    const shell = io(root, diffRoute([result('docs/intro', 'unchanged', { remoteVersion: 3 })]))
+    expect(await run(['diff'], shell, [sync])).toBe(0)
+    const warning = stderrOf(shell)
+    expect(warning).toContain('sidecar metadata differs from the lock for docs/intro (en-US)')
+    expect(warning).toContain('cannot be cleared on the server')
+    // And the push that follows really sends it.
+    const pushed = io(root, {
+      ...diffRoute([result('docs/intro', 'unchanged', { remoteVersion: 3 })]),
+      [`POST ${BASE}/sync/bulk`]: ({ body }): Answer => {
+        sent = body
+        return [
+          200,
+          { results: [{ key: 'docs/intro', locale: 'en-US', status: 'updated', version: 4 }] },
+        ]
+      },
+    })
+    let sent: unknown
+    expect(await run(['push'], pushed, [sync])).toBe(0)
+    expect((sent as { documents: { title: string }[] }).documents[0].title).toBe('New title')
   })
 })
 
@@ -116,6 +158,7 @@ describe('status', () => {
       conflict: 0,
       'new-local': 0,
       'missing-local': 0,
+      'remote-new': 0,
     })
   })
 })
@@ -127,13 +170,17 @@ describe('push', () => {
   }
 
   it('prints the plan under --dry-run and asks the API for nothing else', async () => {
-    const root = repo({ files })
+    const root = repo({
+      files,
+      lock: { [lockKey('docs/old', 'en-US')]: { version: 2, hash: contentHash('# Old') } },
+    })
     const calls: string[] = []
     const shell = io(root, {
       ...diffRoute([
         result('docs/intro', 'local-change'),
         result('docs/hero', 'new-local'),
         result('docs/old', 'missing-local'),
+        result('docs/theirs', 'missing-local', { remoteVersion: 1 }),
         result('docs/clash', 'conflict'),
         result('docs/same', 'unchanged'),
       ]),
@@ -149,9 +196,15 @@ describe('push', () => {
     expect(out).toContain('~ update docs/intro (en-US)')
     expect(out).toContain('- delete docs/old (en-US)')
     expect(out).toContain('! conflict docs/clash (en-US)')
+    // Never a deletion: the lock has never seen it, so it is not ours to remove.
+    expect(out).toContain('. skipped docs/theirs (en-US)')
+    expect(out).not.toContain('- delete docs/theirs')
     expect(out).toContain('. skipped docs/same (en-US)')
     expect(calls).toEqual([])
-    expect(existsSync(join(root, LOCK_FILE))).toBe(false)
+    // A dry run writes nothing at all, the lock included.
+    expect(JSON.parse(readFileSync(join(root, LOCK_FILE), 'utf8'))).toEqual({
+      [lockKey('docs/old', 'en-US')]: { version: 2, hash: contentHash('# Old') },
+    })
   })
 
   it('shows a conflict in the plan and refuses without --force', async () => {
@@ -208,6 +261,51 @@ describe('push', () => {
     })
     expect(await run(['push', '--publish'], shell, [sync])).toBe(0)
     expect(published).toEqual({ documents: [{ key: 'docs/hero', locale: 'en-US' }] })
+  })
+
+  it('keeps the lock of the batches that landed when a later one is refused', async () => {
+    const entries = Array.from({ length: 501 }, (_, i) => `docs/d${String(i).padStart(3, '0')}`)
+    const root = repo({
+      files: Object.fromEntries(
+        entries.map((key, i) => [`content/${key}.en-US.json`, `{"n":${i}}`]),
+      ),
+    })
+    let call = 0
+    const shell = io(root, {
+      ...diffRoute(entries.map((key) => result(key, 'new-local'))),
+      [`POST ${BASE}/sync/bulk`]: ({ body }): Answer => {
+        call += 1
+        const documents = (body as { documents: { key: string }[] }).documents
+        if (call === 2) {
+          return [
+            409,
+            {
+              error: 'base_mismatch',
+              message: 'Moved on.',
+              conflicts: [
+                { key: documents[0].key, locale: 'en-US', remoteVersion: 9, remoteHash: null },
+              ],
+            },
+          ]
+        }
+        return [
+          200,
+          {
+            results: documents.map((d, i) => ({
+              key: d.key,
+              locale: 'en-US',
+              status: 'created',
+              version: i + 1,
+            })),
+          },
+        ]
+      },
+    })
+    expect(await run(['push'], shell, [sync])).toBe(3)
+    // Each batch is its own transaction: the 500 that went through are recorded.
+    const lock = JSON.parse(readFileSync(join(root, LOCK_FILE), 'utf8'))
+    expect(Object.keys(lock)).toHaveLength(500)
+    expect(stderrOf(shell)).toContain('Batch 2 of 2 was refused')
   })
 
   it('exits 3 when the server has moved past the base the push named', async () => {
@@ -386,6 +484,20 @@ describe('init', () => {
     const shell = io(root, pullRoutes())
     expect(await run(['init', '--scope', 'docs/'], shell, [sync])).toBe(2)
     expect(stderrOf(shell)).toContain('blog/post.en-US.md')
+  })
+
+  it('refuses a scope prefix the config loader would reject, before writing it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'quillet-init-'))
+    writeFileSync(
+      join(root, '.quilletrc'),
+      JSON.stringify({ apiUrl: 'https://cms.test', project: 'acme', env: 'main' }) + '\n',
+    )
+    const shell = io(root, pullRoutes())
+    expect(await run(['init', '--scope', 'Docs Folder/'], shell, [sync])).toBe(2)
+    expect(stderrOf(shell)).toContain('--scope Docs Folder/ is not a folder path')
+    // Nothing was written: the config is exactly as it was.
+    expect(JSON.parse(readFileSync(join(root, '.quilletrc'), 'utf8')).sync).toBeUndefined()
+    expect(existsSync(join(root, 'content'))).toBe(false)
   })
 
   it('refuses without a terminal when it has nothing to go on', async () => {

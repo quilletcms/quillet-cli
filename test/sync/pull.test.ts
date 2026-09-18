@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
 import { CliError } from '../../src/api/errors.js'
 import type { SyncScope } from '../../src/config.js'
-import { contentHash, type DocType } from '../../src/sync/layout.js'
+import { contentHash, scanLocal, type DocType } from '../../src/sync/layout.js'
 import { lockKey, type Lock } from '../../src/sync/lock.js'
 import { pull } from '../../src/sync/pull.js'
 import { fakeApi, type Answer } from '../helpers/fake-api.js'
@@ -203,11 +203,93 @@ describe('pull', () => {
     expect(out.lock[lockKey('docs/fresh', 'en-US')]).toEqual({
       version: 1,
       hash: contentHash({ a: 1 }),
+      // What the sidecar says is recorded too: the body hash cannot see it.
+      meta: { title: 'Fresh', order: 3, tags: ['x'], schema: 'hero', searchable: false },
     })
     // Nothing the pull left alone moved in the lock.
     expect(out.lock[lockKey('docs/keep', 'en-US')]).toEqual(lock[lockKey('docs/keep', 'en-US')])
     expect(out.lock[lockKey('docs/clash', 'en-US')]).toEqual(lock[lockKey('docs/clash', 'en-US')])
     expect(out.lock[lockKey('docs/gone', 'en-US')]).toEqual(lock[lockKey('docs/gone', 'en-US')])
+  })
+
+  it('removes the file the old type wrote when the server changed the type', async () => {
+    const dir = workingCopy({ 'docs/intro.en-US.md': '# Hi' })
+    const { api } = server([
+      { key: 'docs/intro', locale: 'en-US', type: 'json', content: { a: 1 }, version: 2 },
+    ])
+    const lock: Lock = {
+      [lockKey('docs/intro', 'en-US')]: { version: 1, hash: contentHash('# Hi') },
+    }
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], lock, { force: false })
+    expect(out.written).toEqual([join(dir, 'docs', 'intro.en-US.json')])
+    // Two files for one key+locale is what `scanLocal` refuses, so the old one goes.
+    expect(existsSync(join(dir, 'docs', 'intro.en-US.md'))).toBe(false)
+    expect(scanLocal(dir, docsScope).docs.map((d) => d.type)).toEqual(['json'])
+  })
+
+  it('keeps a folder _index whose folder has no other document in this locale', async () => {
+    const dir = workingCopy({ 'docs/guides/_index.en-US.json': '{"title":"Guides"}' })
+    const { api } = server([
+      {
+        key: 'docs/guides/_index',
+        locale: 'en-US',
+        type: 'json',
+        content: { title: 'Guides' },
+        version: 1,
+      },
+    ])
+    const lock: Lock = {
+      [lockKey('docs/guides/_index', 'en-US')]: {
+        version: 1,
+        hash: contentHash({ title: 'Guides' }),
+      },
+    }
+    // The listing never carries an `_index`, and the folder has nothing else in it, so
+    // only the working copy's own file says the folder is there at all.
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], lock, { force: true })
+    expect(out.removed).toEqual([])
+    expect(existsSync(join(dir, 'docs', 'guides', '_index.en-US.json'))).toBe(true)
+    expect(out.lock[lockKey('docs/guides/_index', 'en-US')]).toEqual({
+      version: 1,
+      hash: contentHash({ title: 'Guides' }),
+    })
+  })
+
+  it('reports a body the layout cannot hold and writes neither the file nor the lock', async () => {
+    const dir = workingCopy({})
+    const { api } = server([
+      { key: 'docs/broken', locale: 'en-US', type: 'md', content: { not: 'a string' }, version: 1 },
+      { key: 'docs/fine', locale: 'en-US', type: 'md', content: '# Fine', version: 1 },
+    ])
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
+    expect(out.problems).toEqual([
+      'docs/broken (en-US) is a md document, so its body must be a string, not object',
+    ])
+    expect(existsSync(join(dir, 'docs', 'broken.en-US.md'))).toBe(false)
+    expect(out.lock[lockKey('docs/broken', 'en-US')]).toBeUndefined()
+    // The rest of the pull still happens.
+    expect(out.written).toEqual([join(dir, 'docs', 'fine.en-US.md')])
+  })
+
+  it('records the sidecar it wrote in the lock, so a later edit of it is visible', async () => {
+    const dir = workingCopy({})
+    const { api } = server([
+      {
+        key: 'docs/fresh',
+        locale: 'en-US',
+        type: 'json',
+        content: { a: 1 },
+        version: 1,
+        title: 'Fresh',
+        order: 3,
+      },
+    ])
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
+    expect(out.lock[lockKey('docs/fresh', 'en-US')]).toEqual({
+      version: 1,
+      hash: contentHash({ a: 1 }),
+      meta: { title: 'Fresh', order: 3 },
+    })
   })
 
   it('under --force overwrites local work and removes what the server dropped', async () => {
