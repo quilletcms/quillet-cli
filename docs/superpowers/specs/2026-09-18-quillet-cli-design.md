@@ -75,7 +75,7 @@ Precedence, highest first: command flags (`--api-url`, `--project`, `--env`, `--
 
 ## 4. Credentials
 
-A `cli` key, minted on the dashboard's Keys page, is the credential. A personal token (§10.1) will be a second kind the same code path accepts.
+The CLI authenticates with a token and nothing else: a personal access token (§10.1) minted on the dashboard's Account page, or a project `cli` key minted on the Keys page, presented over HTTP basic. There is no password sign-in, no session cookie and no account registration in the CLI, by decision: a credential typed into a terminal or set in CI is always a token. `quillet login` only stores one. The same rule binds the MCP server when it comes: a token, never a password or a session.
 
 - `quillet login [--api-url <url>] [--key-id <id>]` prompts for the key id and the secret (the secret is never echoed; with `--key-id` given and stdin not a TTY, the secret is read from stdin so CI can pipe it), verifies the pair with `GET /api/v1/auth/me`, and stores it.
 - The store is `~/.quillet/credentials` (`QUILLET_HOME` overrides the directory), a JSON object keyed by API URL, written with mode `0600`, and refused on read if the file is group- or world-readable on POSIX:
@@ -87,7 +87,9 @@ A `cli` key, minted on the dashboard's Keys page, is the credential. A personal 
 - Resolution: `--key` flag (`keyId:secret`, for one-off use), else `QUILLET_MANAGEMENT_KEY`, else the store entry for the API URL in force. None → exit 4 with `Run quillet login for https://…`.
 - The secret never appears in output, a log line, an error message or a URL. `api/errors.ts` redacts it from every envelope, as the SDK does.
 
-Why no password login: accounts that arrived through GitHub or Google have no password, and closed registration makes that the common case. Why no browser flow yet: it needs a CMS route and a dashboard screen; §10.1's personal tokens are the cheaper first step and serve CI equally.
+Why tokens only: accounts that arrived through GitHub or Google have no password, closed registration makes that the common case, and a password in a pipeline is the wrong shape of secret. Why no browser flow yet: it needs a CMS route and a dashboard screen; personal tokens are the cheaper first step and serve automation equally.
+
+**Fresh instances.** The intended deployment is a CMS container with its own MongoDB and a documentation site beside it, set up by Claude Code, with content deployed through this CLI (later an MCP server wraps the same API for interactive use; CI keeps the CLI; both use tokens only). On a fresh instance the first account and the first token are created on the dashboard, or by a CMS-side bootstrap that hands the deployment a token (an operator-provisioned token in the container's environment is the natural shape; a CMS follow-up, not a CLI concern). Neither the CLI nor the MCP server ever creates accounts or exchanges passwords.
 
 ## 5. The client, output, exit codes
 
@@ -256,7 +258,7 @@ The management API refuses every owner-only route to a key by design (`OWNER_IS_
 |---|---|---|---|
 | Relationship to the SDK | Independent package, shared conventions | Depend on `@quillet/sdk`; a shared core package | Different API, credential and lifecycle; the real overlap is ~250 lines |
 | Command tree | `commander`, one file per group | oclif; a generated API mirror | Right size for ~40 commands; sync and backup are bespoke either way |
-| Credential | `cli` key via `login` store or `QUILLET_MANAGEMENT_KEY` | Password login; browser flow | OAuth accounts have no password; the variable already exists in the SDK's typegen |
+| Credential | A token only (personal token or `cli` key) via `login` store or `QUILLET_MANAGEMENT_KEY` | Password login; registration; browser flow | Decided: the CLI (and the MCP server later) always uses auth tokens; OAuth accounts have no password; the variable already exists in the SDK's typegen |
 | Config file | The SDK's `.quilletrc` plus a `sync` section | A CLI-only file | One file per site repo; the SDK ignores the section |
 | Owner routes | Ship the commands; require a personal token | Drop them; session login | Full control was the ask; tokens are the CMS change that makes it true |
 | Backup | Portable archive through the API | mongodump and bucket sync | Works anywhere with an API key; operators keep their own infrastructure backups |
