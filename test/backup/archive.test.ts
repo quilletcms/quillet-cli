@@ -1,0 +1,80 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { CliError } from '../../src/api/errors.js'
+import { documentPath, openReader, openWriter, type Manifest } from '../../src/backup/archive.js'
+
+const temp = () => mkdtempSync(join(tmpdir(), 'quillet-archive-'))
+
+const manifest: Manifest = {
+  format: 1,
+  cli: '0.1.0',
+  apiUrl: 'https://cms.test',
+  project: 'acme',
+  createdAt: '2026-09-18T12:00:00.000Z',
+  counts: { environments: 1, documents: 2, versions: 3, assets: 1, bytes: 4 },
+  skipped: [{ what: 'keys', reason: 'This needs the owner role.' }],
+}
+
+const bytes = new Uint8Array([1, 2, 3, 4])
+
+/** The same three files through either writer, so the two kinds stay one format. */
+async function write(out: string, kind: 'dir' | 'tgz'): Promise<string> {
+  const writer = openWriter(out, kind)
+  await writer.file('project.json', JSON.stringify({ slug: 'acme' }))
+  await writer.file(documentPath('main', 'docs/intro', 'en-US'), JSON.stringify({ published: 4 }))
+  await writer.file('assets/a1', bytes)
+  return writer.finish(manifest)
+}
+
+describe('archive', () => {
+  it('names a document by its environment, key and locale', () => {
+    expect(documentPath('main', 'docs/intro', 'en-US')).toBe(
+      'envs/main/documents/docs/intro.en-US.json',
+    )
+  })
+
+  it('writes a directory and reads it back', async () => {
+    const out = join(temp(), 'backup')
+    expect(await write(out, 'dir')).toBe(out)
+    const reader = await openReader(out)
+    expect(await reader.manifest()).toEqual(manifest)
+    expect(await reader.json('project.json')).toEqual({ slug: 'acme' })
+    expect(await reader.json(documentPath('main', 'docs/intro', 'en-US'))).toEqual({ published: 4 })
+    expect(await reader.bytes('assets/a1')).toEqual(bytes)
+  })
+
+  it('packs a .tgz and reads it back', async () => {
+    const out = join(temp(), 'backup.tgz')
+    expect(await write(out, 'tgz')).toBe(out)
+    const reader = await openReader(out)
+    expect(await reader.manifest()).toEqual(manifest)
+    expect(await reader.json('project.json')).toEqual({ slug: 'acme' })
+    expect(await reader.json(documentPath('main', 'docs/intro', 'en-US'))).toEqual({ published: 4 })
+    expect(await reader.bytes('assets/a1')).toEqual(bytes)
+  })
+
+  it('lists a prefix, sorted, through either kind', async () => {
+    for (const kind of ['dir', 'tgz'] as const) {
+      const out = join(temp(), kind === 'dir' ? 'backup' : 'backup.tgz')
+      const writer = openWriter(out, kind)
+      await writer.file('assets/b2', bytes)
+      await writer.file('assets/index.json', '[]')
+      await writer.file('assets/a1', bytes)
+      await writer.file('project.json', '{}')
+      await writer.finish(manifest)
+      const reader = await openReader(out)
+      expect(await reader.list('assets/')).toEqual(['assets/a1', 'assets/b2', 'assets/index.json'])
+      expect(await reader.list('envs/')).toEqual([])
+    }
+  })
+
+  it('refuses a path that is neither a directory nor a gzipped tar', async () => {
+    const file = join(temp(), 'notes.txt')
+    writeFileSync(file, 'hello')
+    await expect(openReader(file)).rejects.toThrow(CliError)
+    await expect(openReader(file)).rejects.toThrow(/neither/)
+    await expect(openReader(join(temp(), 'gone.tgz'))).rejects.toThrow(CliError)
+  })
+})

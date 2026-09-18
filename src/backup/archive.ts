@@ -1,0 +1,169 @@
+import { createReadStream } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, posix, resolve } from 'node:path'
+import { create, extract } from 'tar'
+import { CliError } from '../api/errors.js'
+import type { components } from '../api/schema.js'
+
+export type DocumentView = components['schemas']['DocumentView']
+export type VersionView = components['schemas']['VersionView']
+export type AssetView = components['schemas']['AssetView']
+export type FolderView = components['schemas']['FolderView']
+export type EnvironmentView = components['schemas']['EnvironmentView']
+export type ProjectView = components['schemas']['ProjectView']
+
+/** What the archive says about itself (spec §8.1). Version 1 is frozen. */
+export interface Manifest {
+  format: 1
+  cli: string
+  apiUrl: string
+  project: string
+  createdAt: string
+  counts: {
+    environments: number
+    documents: number
+    versions: number
+    assets: number
+    bytes: number
+  }
+  skipped: Array<{ what: string; reason: string }>
+}
+
+/** One `envs/<env>/documents/<key>.<locale>.json` file: the view, the publish pointer, the history. */
+export interface ArchivedDocument {
+  document: DocumentView
+  published: number | null
+  versions: Array<VersionView & { body: unknown }>
+}
+
+export interface ArchiveWriter {
+  file(path: string, content: string | Uint8Array): Promise<void>
+  /** Writes `manifest.json`, packs a `.tgz` if that is the kind, and answers the archive's path. */
+  finish(manifest: Manifest): Promise<string>
+}
+
+export interface ArchiveReader {
+  manifest(): Promise<Manifest>
+  json<T>(path: string): Promise<T>
+  bytes(path: string): Promise<Uint8Array>
+  /** Every archived path under `prefix`, sorted, with `/` whatever the platform uses on disk. */
+  list(prefix: string): Promise<string[]>
+}
+
+export const MANIFEST = 'manifest.json'
+
+/** `envs/<env>/documents/<key>.<locale>.json` — the one place the layout is spelled out. */
+export function documentPath(env: string, key: string, locale: string): string {
+  return `envs/${env}/documents/${key}.${locale}.json`
+}
+
+const scratch = (what: string) => mkdtemp(join(tmpdir(), `quillet-${what}-`))
+
+async function writeInto(root: string, path: string, content: string | Uint8Array): Promise<void> {
+  const file = join(root, ...path.split('/'))
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, content)
+}
+
+/**
+ * A directory writes files where they land; a `.tgz` stages them in a temporary
+ * directory and packs it on `finish`. The pack lists the files it wrote, sorted, so
+ * the tar's entry order is the archive's own and not the filesystem's — two backups
+ * of an unchanged project differ only in `createdAt` (spec §8.2).
+ */
+export function openWriter(out: string, kind: 'dir' | 'tgz'): ArchiveWriter {
+  const target = resolve(out)
+  const paths: string[] = []
+  let staging: Promise<string> | undefined
+  const root = () =>
+    kind === 'dir'
+      ? Promise.resolve(target)
+      : (staging ??= scratch('backup').then(async (dir) => {
+          await mkdir(dirname(target), { recursive: true })
+          return dir
+        }))
+  const file = async (path: string, content: string | Uint8Array) => {
+    paths.push(path)
+    await writeInto(await root(), path, content)
+  }
+  return {
+    file,
+    finish: async (manifest) => {
+      await file(MANIFEST, JSON.stringify(manifest, null, 2) + '\n')
+      if (kind === 'tgz') {
+        await create(
+          { gzip: true, cwd: await root(), file: target, portable: true },
+          [...paths].sort(),
+        )
+      }
+      return target
+    },
+  }
+}
+
+const GZIP = [0x1f, 0x8b]
+
+async function looksGzipped(path: string): Promise<boolean> {
+  const head: number[] = []
+  const stream = createReadStream(path, { start: 0, end: 1 })
+  for await (const chunk of stream) head.push(...(chunk as Buffer))
+  return head.length === 2 && head[0] === GZIP[0] && head[1] === GZIP[1]
+}
+
+async function walk(root: string, at = ''): Promise<string[]> {
+  const entries = await readdir(join(root, at), { withFileTypes: true }).catch(() => [])
+  const found: string[] = []
+  for (const entry of entries) {
+    const path = at ? posix.join(at, entry.name) : entry.name
+    if (entry.isDirectory()) found.push(...(await walk(root, path)))
+    else found.push(path)
+  }
+  return found
+}
+
+function readerOver(root: string, source: string): ArchiveReader {
+  const read = async (path: string) => {
+    try {
+      return await readFile(join(root, ...path.split('/')))
+    } catch {
+      throw new CliError(`${source} holds no ${path}`)
+    }
+  }
+  const json = async <T>(path: string): Promise<T> => {
+    const text = (await read(path)).toString('utf8')
+    try {
+      return JSON.parse(text) as T
+    } catch (cause) {
+      throw new CliError(`${path} in ${source} is not valid JSON: ${(cause as Error).message}`)
+    }
+  }
+  return {
+    json,
+    manifest: () => json<Manifest>(MANIFEST),
+    bytes: async (path) => new Uint8Array(await read(path)),
+    list: async (prefix) =>
+      (await walk(root)).filter((path) => path.startsWith(prefix)).sort((a, b) => (a < b ? -1 : 1)),
+  }
+}
+
+/**
+ * A directory, or a gzipped tar of one — told apart by the magic bytes rather than the
+ * name, so a `.tar.gz` or a downloaded file with no extension reads the same (spec §8.1).
+ */
+export async function openReader(path: string): Promise<ArchiveReader> {
+  const target = resolve(path)
+  const found = await stat(target).catch(() => null)
+  if (!found) throw new CliError(`${target} does not exist`)
+  if (found.isDirectory()) return readerOver(target, target)
+  if (!(await looksGzipped(target))) {
+    throw new CliError(`${target} is neither a backup directory nor a gzipped tar of one`)
+  }
+  const into = await scratch('restore')
+  try {
+    await extract({ cwd: into, file: target })
+  } catch (cause) {
+    throw new CliError(`${target} could not be unpacked: ${(cause as Error).message}`, 1, { cause })
+  }
+  return readerOver(into, target)
+}
