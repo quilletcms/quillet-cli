@@ -140,11 +140,18 @@ function context(io: Io, flags: GlobalFlags): Context {
 
 /** Parses `argv`, runs the command, and answers with the exit code (spec §5.3). */
 export async function run(argv: string[], io: Io, groups?: CommandGroup[]): Promise<number> {
+  // Under --json the answer is JSON on stderr, so commander's own prose is held back
+  // until the catch below decides whether it becomes an envelope (spec §5.2).
+  const wantsJson = argv.includes('--json')
+  const held: string[] = []
   const program = new Command('quillet')
     .description('The Quillet CMS command line')
     .version(io.version, '-V, --version')
     .exitOverride()
-    .configureOutput({ writeOut: (s) => io.stdout(s), writeErr: (s) => io.stderr(s) })
+    .configureOutput({
+      writeOut: (s) => io.stdout(s),
+      writeErr: (s) => (wantsJson ? held.push(s) : io.stderr(s)),
+    })
     .showHelpAfterError()
 
   let ctx: Context | undefined
@@ -156,7 +163,14 @@ export async function run(argv: string[], io: Io, groups?: CommandGroup[]): Prom
   // Commander resolves the flags only while parsing, after every group has registered:
   // the proxy lets a group's action read `ctx.project()` against the context of this run.
   const lazy = new Proxy({} as Context, {
-    get: (_target, property) => (ctx as unknown as Record<PropertyKey, unknown>)[property],
+    get: (_target, property) => {
+      if (!ctx) {
+        throw new Error(
+          `the context is only there while a command runs: read ctx.${String(property)} inside the action, not while registering`,
+        )
+      }
+      return (ctx as unknown as Record<PropertyKey, unknown>)[property]
+    },
   })
   for (const group of list) group.register(program, lazy)
   addGlobalOptions(program)
@@ -170,7 +184,13 @@ export async function run(argv: string[], io: Io, groups?: CommandGroup[]): Prom
         err.code === 'commander.help' ||
         err.code === 'commander.helpDisplayed' ||
         err.code === 'commander.version'
-      return asked ? 0 : 2
+      if (asked) return 0
+      if (wantsJson) {
+        // The prose commander wrote is dropped: under --json the refusal is the envelope.
+        const message = err.message.replace(/^error: /, '') || 'Usage.'
+        new Printer(io, { json: true, quiet: false, color: false }).error(new UsageError(message))
+      }
+      return 2
     }
     const printer =
       ctx?.out ?? new Printer(io, { json: argv.includes('--json'), quiet: false, color: false })
