@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { must } from '../api/client.js'
+import { keyPath, must } from '../api/client.js'
 import { CliError, UsageError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { CommandGroup, Context } from '../main.js'
-import { rawKey, readDocument, requireKey } from './content.js'
+import { readDocument, requireKey } from './content.js'
 
 type SchemaSummary = components['schemas']['SchemaSummary']
 type ValidateResult = components['schemas']['ValidateResult']
@@ -102,7 +102,7 @@ export const schemas: CommandGroup = {
         const view = must(
           await ctx.api().PUT(DOCUMENT, {
             params: { path: { ...where(ctx), key } },
-            pathSerializer: rawKey,
+            pathSerializer: keyPath,
             body: {
               type: 'json',
               content,
@@ -123,7 +123,7 @@ export const schemas: CommandGroup = {
         must(
           await ctx.api().DELETE(DOCUMENT, {
             params: { path: { ...where(ctx), key } },
-            pathSerializer: rawKey,
+            pathSerializer: keyPath,
           }),
         )
         ctx.out.done(`Deleted component ${name}.`, { name })

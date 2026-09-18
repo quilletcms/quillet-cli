@@ -1,8 +1,8 @@
-import { must } from '../api/client.js'
+import { keyPath, must } from '../api/client.js'
 import { CliError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { CommandGroup, Context } from '../main.js'
-import { rawKey, requireKey } from './content.js'
+import { requireKey } from './content.js'
 
 type PublishImpactView = components['schemas']['PublishImpactView']
 type PublishResult = components['schemas']['PublishResult']
@@ -47,7 +47,7 @@ export const publish: CommandGroup = {
             must(
               await api.GET(IMPACT, {
                 params: { path: { ...where(ctx), key }, query: locale ? { locale } : {} },
-                pathSerializer: rawKey,
+                pathSerializer: keyPath,
               }),
             ),
           )

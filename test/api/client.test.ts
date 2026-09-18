@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createApi, must, withRetry } from '../../src/api/client.js'
+import { createApi, keyPath, must, withRetry } from '../../src/api/client.js'
 import { ApiError, NetworkError } from '../../src/api/errors.js'
 import { fakeApi } from '../helpers/fake-api.js'
 
@@ -55,5 +55,19 @@ describe('createApi', () => {
       throw new TypeError('fetch failed')
     }, 0)
     await expect(boom('https://cms.test/x?secret=1')).rejects.toBeInstanceOf(NetworkError)
+  })
+
+  it('puts a document key into the path as a path, not as one encoded blob', () => {
+    const route = '/api/v1/projects/{project}/envs/{env}/documents/{key}'
+    expect(keyPath(route, { project: 'acme', env: 'main', key: 'docs/intro' })).toBe(
+      '/api/v1/projects/acme/envs/main/documents/docs/intro',
+    )
+    expect(keyPath(route, { project: 'acme', env: 'main', key: '_schemas/hero' })).toBe(
+      '/api/v1/projects/acme/envs/main/documents/_schemas/hero',
+    )
+    // The slashes are the path; everything inside a segment is still escaped.
+    expect(keyPath('/x/{key}', { key: 'a b/c?d' })).toBe('/x/a%20b/c%3Fd')
+    // A parameter with no value is left as written rather than becoming "undefined".
+    expect(keyPath('/x/{key}', {})).toBe('/x/{key}')
   })
 })

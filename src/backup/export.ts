@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { PathSerializer } from 'openapi-fetch'
-import { must, type Api } from '../api/client.js'
+import { keyPath, must, type Api } from '../api/client.js'
 import { CliError, UsageError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { Io } from '../io.js'
@@ -39,21 +38,6 @@ function withoutUrl(asset: AssetView): Omit<AssetView, 'url'> {
   delete (rest as { url?: string }).url
   return rest
 }
-
-/**
- * A document key is a slash-separated path the API substitutes into the URL as
- * written, and openapi-fetch's own serializer would send `docs/intro` as
- * `docs%2Fintro`. Each segment is encoded on its own instead.
- */
-export const keyPathSerializer: PathSerializer = (pathname, params) =>
-  pathname.replace(/\{(\w+)\}/g, (match, name: string) => {
-    const value = params[name]
-    if (value === undefined || value === null) return match
-    return String(value)
-      .split('/')
-      .map((segment) => encodeURIComponent(segment))
-      .join('/')
-  })
 
 /**
  * `fn` over `items`, never more than `limit` of them running (spec §8.2). The first
@@ -191,7 +175,7 @@ export async function exportProject(
       orMissing(
         await api.GET('/api/v1/projects/{project}/envs/{env}/documents/{key}', {
           params: { path: { ...envPath, key }, query: { locale } },
-          pathSerializer: keyPathSerializer,
+          pathSerializer: keyPath,
         }),
       ),
     )) {
@@ -218,7 +202,7 @@ export async function exportProject(
                 ...(cursor ? { cursor } : {}),
               },
             },
-            pathSerializer: keyPathSerializer,
+            pathSerializer: keyPath,
           }),
         )
         versions.push(...page.items.map(archivedVersion))
