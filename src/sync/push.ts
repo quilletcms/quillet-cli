@@ -9,20 +9,28 @@ import { lockKey, type Lock } from './lock.js'
 
 export type BulkResult = components['schemas']['BulkResult']
 
-/** One document the push will write, with everything the bulk route asks for. */
+/**
+ * One document the push will write.
+ *
+ * `baseHash` has the three states the API reads (`sync/inputs.ts`): a hash is
+ * "only if the server still holds this", `null` is "only if it holds nothing",
+ * and `undefined` is "whatever is there, overwrite it" — which is what `--force`
+ * sends. Collapsing the last two would make `--force` refuse every document that
+ * already exists.
+ */
 export interface PlannedUpsert {
   key: string
   locale: string
   type: DocType
   content: unknown
   meta: Meta | null
-  baseHash: string | null
+  baseHash?: string | null
 }
 
 export interface PlannedDeletion {
   key: string
   locale: string
-  baseHash: string | null
+  baseHash?: string | null
 }
 
 /** What a push would do, before it does any of it. `--dry-run` prints exactly this. */
@@ -86,8 +94,9 @@ function upsertOf(entry: DiffEntry, contentDir: string, force: boolean): Planned
     type: found.type,
     content,
     meta: readMeta(contentDir, entry.key, entry.locale),
-    // `--force` names no base at all, so the server takes whatever is here (spec §7.5).
-    baseHash: force ? null : (entry.lock?.hash ?? null),
+    // `--force` names no base at all, so the server takes whatever is here (spec §7.5);
+    // otherwise the lock's head, or `null` for a document that must not exist yet.
+    ...(force ? {} : { baseHash: entry.lock?.hash ?? null }),
   }
 }
 
@@ -116,7 +125,9 @@ export function plan(
           out.deletions.push({
             key: entry.key,
             locale: entry.locale,
-            baseHash: options.force ? null : (entry.lock?.hash ?? null),
+            // `null` on a deletion asserts there is nothing to delete, which is a
+            // no-op the CLI never means: no lock head means no claim at all.
+            ...(options.force || !entry.lock ? {} : { baseHash: entry.lock.hash }),
           })
         } else out.skipped.push(entry)
         break
@@ -164,7 +175,7 @@ function documentBody(u: PlannedUpsert) {
     ...(meta.tags !== undefined ? { tags: meta.tags } : {}),
     ...(meta.schema !== undefined ? { schema: meta.schema } : {}),
     ...(meta.searchable !== undefined ? { searchable: meta.searchable } : {}),
-    ...(u.baseHash !== null ? { baseHash: u.baseHash } : {}),
+    ...(u.baseHash !== undefined ? { baseHash: u.baseHash } : {}),
   }
 }
 
@@ -231,7 +242,7 @@ export async function push(
             deletions: batch.deletions.map((d) => ({
               key: d.key,
               locale: d.locale,
-              ...(d.baseHash !== null ? { baseHash: d.baseHash } : {}),
+              ...(d.baseHash !== undefined ? { baseHash: d.baseHash } : {}),
             })),
           },
         }),

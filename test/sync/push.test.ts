@@ -113,11 +113,10 @@ describe('plan', () => {
     ]
     const p = plan(report(entries), dir, { allowDelete: true, force: true })
     expect(p.conflicts).toEqual([])
-    expect(p.upserts.map((u) => [u.key, u.baseHash])).toEqual([
-      ['docs/hero', null],
-      ['docs/intro', null],
-    ])
-    expect(p.deletions).toEqual([{ key: 'docs/gone', locale: 'en-US', baseHash: null }])
+    // No base at all: `null` would mean "only if the server holds nothing".
+    expect(p.upserts.every((u) => !('baseHash' in u))).toBe(true)
+    expect(p.deletions).toEqual([{ key: 'docs/gone', locale: 'en-US' }])
+    expect('baseHash' in p.deletions[0]).toBe(false)
   })
 
   it('refuses a document the working copy does not actually hold', () => {
@@ -200,7 +199,7 @@ describe('push', () => {
         ],
         deletions: [
           { key: 'docs/gone', locale: 'en-US', baseHash: hash('b') },
-          { key: 'docs/never', locale: 'en-US', baseHash: null },
+          { key: 'docs/never', locale: 'en-US' },
         ],
       }),
       before,
@@ -222,7 +221,14 @@ describe('push', () => {
           searchable: false,
           baseHash: hash('a'),
         },
-        { key: 'docs/hero', locale: 'en-US', type: 'json', content: { title: 'T' } },
+        // A new document names `null`: the server must be holding nothing for this key.
+        {
+          key: 'docs/hero',
+          locale: 'en-US',
+          type: 'json',
+          content: { title: 'T' },
+          baseHash: null,
+        },
       ],
       deletions: [
         { key: 'docs/gone', locale: 'en-US', baseHash: hash('b') },
