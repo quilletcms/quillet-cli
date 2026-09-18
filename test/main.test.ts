@@ -51,6 +51,10 @@ describe('run', () => {
     const help = fakeIo({ env })
     expect(await run(['--help'], help, [ping])).toBe(0)
     expect(stdoutOf(help)).toContain('--verbose')
+    // No groups handed in: the ones the package ships (src/commands/index.ts) are loaded.
+    const shipped = fakeIo({ env })
+    expect(await run(['--version'], shipped)).toBe(0)
+    expect(stdoutOf(shipped)).toBe('0.1.0\n')
   })
   it('maps errors to exit codes and stderr', async () => {
     const io = fakeIo({ env })
