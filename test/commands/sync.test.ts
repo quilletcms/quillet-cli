@@ -290,6 +290,57 @@ describe('push', () => {
     expect(stderrOf(pushed)).toContain('the sidecar changed, but the document is remote-change')
   })
 
+  it('says nothing about a sidecar the push is really carrying', async () => {
+    const root = repo({
+      files: {
+        'content/docs/clash.en-US.md': '# Mine',
+        'content/docs/clash.en-US.meta.json': '{"title":"New title"}',
+        // The server dropped this one, so the diff calls it new-local although the
+        // lock knows it — and `plan()` sends it like any other local document.
+        'content/docs/back.en-US.md': '# Back',
+        'content/docs/back.en-US.meta.json': '{"title":"Kept"}',
+      },
+      lock: {
+        [lockKey('docs/clash', 'en-US')]: {
+          version: 3,
+          hash: contentHash('# Was'),
+          meta: { title: 'Old title' },
+        },
+        [lockKey('docs/back', 'en-US')]: {
+          version: 2,
+          hash: contentHash('# Back'),
+          meta: { title: 'Old' },
+        },
+      },
+    })
+    const answer = diffRoute([
+      result('docs/clash', 'conflict', { remoteVersion: 7 }),
+      result('docs/back', 'new-local'),
+    ])
+    const sentTitles: unknown[] = []
+    const routes = {
+      ...answer,
+      [`POST ${BASE}/sync/bulk`]: ({ body }: { body: unknown }): Answer => {
+        for (const d of (body as { documents: { title?: unknown }[] }).documents) {
+          sentTitles.push(d.title)
+        }
+        return [200, { results: [] }]
+      },
+    }
+    // Without --force the conflict stays behind and is named; the new-local one is
+    // on its way, so nothing is said about it.
+    const held = io(root, routes)
+    // The conflict refuses the push (exit 3) — the warning is printed first.
+    expect(await run(['push'], held, [sync])).toBe(3)
+    expect(stderrOf(held)).toContain('docs/clash (en-US): the sidecar changed, but')
+    expect(stderrOf(held)).not.toContain('docs/back')
+    // With --force the conflict is an upsert too, so the warning is gone.
+    const forced = io(root, routes)
+    expect(await run(['push', '--force'], forced, [sync])).toBe(0)
+    expect(stderrOf(forced)).not.toContain('the sidecar changed, but')
+    expect(sentTitles).toContain('New title')
+  })
+
   it('does not push a first sidecar on a document the lock has never seen', async () => {
     const root = repo({
       files: {
