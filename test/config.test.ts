@@ -72,6 +72,38 @@ describe('readConfigFile', () => {
       ).sync?.contentDir,
     ).toBe('content')
   })
+  it('takes every prefix the CMS grammar allows, and refuses the rest', () => {
+    // The loader and `init` share one predicate (`validPrefix`), so a scope written
+    // by `init` is a scope this reads back: `_schemas/`, `_singletons/` and dotted
+    // segments are all keys the CMS holds.
+    const scope = readConfigFile(
+      join(
+        dir({
+          '.quilletrc':
+            '{ "sync": { "scope": [{ "prefix": "_schemas/" }, { "prefix": "_singletons/" }, { "prefix": "docs/v1.2/" }, { "prefix": "docs/a_b-c/" }] } }',
+        }),
+        '.quilletrc',
+      ),
+      {},
+    ).sync?.scope
+    expect(scope?.map((entry) => entry.prefix)).toEqual([
+      '_schemas/',
+      '_singletons/',
+      'docs/v1.2/',
+      'docs/a_b-c/',
+    ])
+    for (const prefix of ['Docs/', '_index/', 'docs/_schemas/', '/', '_private/']) {
+      expect(() =>
+        readConfigFile(
+          join(
+            dir({ '.quilletrc': `{ "sync": { "scope": [{ "prefix": "${prefix}" }] } }` }),
+            '.quilletrc',
+          ),
+          {},
+        ),
+      ).toThrow(/prefix/)
+    }
+  })
 })
 
 describe('loadConfig', () => {
