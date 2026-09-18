@@ -9,7 +9,10 @@ import type { CommandGroup, Context } from '../main.js'
 type DocumentView = components['schemas']['DocumentView']
 type VersionView = components['schemas']['VersionView']
 type ReferenceUse = components['schemas']['ReferenceUse']
+type TranslationStatus = components['schemas']['TranslationStatus']
+type WorkQueueItem = components['schemas']['WorkQueueItem']
 type DocumentType = DocumentView['type']
+type WorkQueueView = components['schemas']['WorkQueuePage']['view']
 
 /** A key segment: what the CMS accepts between the slashes. */
 const SEGMENT = /^[a-z0-9][a-z0-9._-]*$/
@@ -116,6 +119,9 @@ const DOCUMENTS = '/api/v1/projects/{project}/envs/{env}/documents' as const
 const DOCUMENT = '/api/v1/projects/{project}/envs/{env}/documents/{key}' as const
 const VERSIONS = '/api/v1/projects/{project}/envs/{env}/versions/{key}' as const
 const REFERENCES = '/api/v1/projects/{project}/envs/{env}/references/{key}' as const
+const TRANSLATIONS = '/api/v1/projects/{project}/envs/{env}/translations/{key}' as const
+const REVIEW = '/api/v1/projects/{project}/envs/{env}/translations/{key}/review' as const
+const WORK_QUEUE = '/api/v1/projects/{project}/envs/{env}/work-queue' as const
 
 /** `{ project, env }`, the path every route in this group starts from. */
 const where = (ctx: Context) => ({ project: ctx.project(), env: ctx.env() })
@@ -155,6 +161,10 @@ const referenceColumns = [
   { header: 'LOCALE', value: (row: ReferenceUse) => row.locale },
   { header: 'PATH', value: (row: ReferenceUse) => row.path },
 ]
+
+/** What a review says, in one cell: why it is wanted, or that nobody needs to look. */
+const reviewCell = (status: { review: TranslationStatus['review'] }) =>
+  status.review === null ? '' : status.review.needed ? (status.review.reason ?? 'needed') : 'ok'
 
 export const content: CommandGroup = {
   register(program, ctx) {
@@ -363,6 +373,111 @@ export const content: CommandGroup = {
         )
         ctx.out.list(usedBy, referenceColumns)
       })
+
+    group
+      .command('translations')
+      .description('how complete every locale of a key is, and what needs review')
+      .argument('<key>', 'the document key')
+      .action(async (key: string) => {
+        requireKey(key)
+        const view = must(
+          await ctx.api().GET(TRANSLATIONS, {
+            params: { path: { ...where(ctx), key } },
+            pathSerializer: rawKey,
+          }),
+        )
+        ctx.out.list(
+          view.locales,
+          [
+            { header: 'LOCALE', value: (row: TranslationStatus) => row.locale },
+            { header: 'STATUS', value: (row: TranslationStatus) => row.state },
+            // `fallbacks` is what the row still inherits: the schema carries no list
+            // of the fields themselves.
+            { header: 'MISSING', value: (row: TranslationStatus) => row.fallbacks.join(', ') },
+            { header: 'REVIEW', value: reviewCell },
+          ],
+          view,
+        )
+      })
+
+    group
+      .command('review')
+      .description('mark a translation as reviewed against the source it was made from')
+      .argument('<key>', 'the document key')
+      .action(async (key: string) => {
+        requireKey(key)
+        const locale = ctx.locale()
+        if (!locale) throw new UsageError('content review needs the locale to mark: --locale <l>.')
+        const view = must(
+          await ctx.api().GET(TRANSLATIONS, {
+            params: { path: { ...where(ctx), key } },
+            pathSerializer: rawKey,
+          }),
+        )
+        const row = view.locales.find((entry) => entry.locale === locale)
+        const source = view.locales.find((entry) => entry.locale === view.defaultLocale)
+        if (!row || row.version === null) throw new UsageError(`${key} has no ${locale} row yet.`)
+        if (!source || source.version === null) {
+          throw new UsageError(`${key} has no ${view.defaultLocale} source to review against.`)
+        }
+        const sourceVersion = source.version
+        must(
+          await ctx.api().POST(REVIEW, {
+            params: { path: { ...where(ctx), key }, query: { locale } },
+            pathSerializer: rawKey,
+            body: { sourceVersion, version: row.version },
+          }),
+        )
+        ctx.out.done(`Marked ${key} (${locale}) as reviewed against source v${sourceVersion}.`, {
+          key,
+          locale,
+          sourceVersion,
+          version: row.version,
+        })
+      })
+
+    group
+      .command('work-queue')
+      .description('the documents with something outstanding')
+      .option('--view <view>', 'unpublished, missing, partial or needs-review', 'unpublished')
+      .option('--prefix <prefix>', 'only keys under this folder')
+      .option('--schema <name>', 'only documents bound to this component')
+      .option('--limit <n>', 'stop after this many rows')
+      .action(
+        async (options: { view: string; prefix?: string; schema?: string; limit?: string }) => {
+          const api = ctx.api()
+          const locale = ctx.locale()
+          const limit = Number(options.limit) || undefined
+          const rows = await pageThrough<WorkQueueItem>(
+            async (cursor) =>
+              must(
+                await api.GET(WORK_QUEUE, {
+                  params: {
+                    path: where(ctx),
+                    query: {
+                      view: options.view as WorkQueueView,
+                      ...(options.prefix ? { prefix: options.prefix } : {}),
+                      ...(options.schema ? { schema: options.schema } : {}),
+                      ...(locale ? { locale } : {}),
+                      ...(limit ? { limit: String(limit) } : {}),
+                      ...(cursor ? { cursor } : {}),
+                    },
+                  },
+                }),
+              ),
+            limit,
+          )
+          ctx.out.list(rows, [
+            { header: 'KEY', value: (row: WorkQueueItem) => row.key },
+            { header: 'LOCALE', value: (row: WorkQueueItem) => row.locale },
+            { header: 'TYPE', value: (row: WorkQueueItem) => row.type },
+            { header: 'SCHEMA', value: (row: WorkQueueItem) => row.effectiveSchema },
+            { header: 'V', value: (row: WorkQueueItem) => row.version },
+            { header: 'PUBLISHED', value: (row: WorkQueueItem) => row.publishedVersion },
+            { header: 'UPDATED', value: (row: WorkQueueItem) => instant(row.updatedAt) },
+          ])
+        },
+      )
   },
 }
 
