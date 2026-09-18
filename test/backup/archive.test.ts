@@ -1,9 +1,16 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CliError } from '../../src/api/errors.js'
-import { documentPath, openReader, openWriter, type Manifest } from '../../src/backup/archive.js'
+import {
+  MANIFEST,
+  documentPath,
+  openReader,
+  openWriter,
+  scratchDirectories,
+  type Manifest,
+} from '../../src/backup/archive.js'
 
 const temp = () => mkdtempSync(join(tmpdir(), 'quillet-archive-'))
 
@@ -68,6 +75,40 @@ describe('archive', () => {
       expect(await reader.list('assets/')).toEqual(['assets/a1', 'assets/b2', 'assets/index.json'])
       expect(await reader.list('envs/')).toEqual([])
     }
+  })
+
+  it('leaves no unpacked copy behind: staging goes on finish, the extraction on close', async () => {
+    const held = () => new Set(scratchDirectories())
+    const out = join(temp(), 'backup.tgz')
+
+    const before = held()
+    const writer = openWriter(out, 'tgz')
+    await writer.file('project.json', '{}')
+    const [staging] = scratchDirectories().filter((dir) => !before.has(dir))
+    expect(existsSync(staging)).toBe(true)
+    await writer.finish(manifest)
+    expect(existsSync(staging)).toBe(false)
+    expect(scratchDirectories()).not.toContain(staging)
+
+    const opened = held()
+    const reader = await openReader(out)
+    const [unpacked] = scratchDirectories().filter((dir) => !opened.has(dir))
+    expect(existsSync(join(unpacked, MANIFEST))).toBe(true)
+    await reader.close()
+    expect(existsSync(unpacked)).toBe(false)
+    // Twice is allowed: a command closes in a `finally`.
+    await reader.close()
+  })
+
+  it('a directory archive makes no scratch copy and close removes nothing', async () => {
+    const dir = join(temp(), 'backup')
+    await write(dir, 'dir')
+    const before = new Set(scratchDirectories())
+    const reader = await openReader(dir)
+    expect(scratchDirectories().filter((d) => !before.has(d))).toEqual([])
+    await reader.close()
+    expect(existsSync(join(dir, MANIFEST))).toBe(true)
+    expect(await reader.json('project.json')).toEqual({ slug: 'acme' })
   })
 
   it('refuses a directory that holds no manifest, and a format it cannot read', async () => {

@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { createReadStream, rmSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import { create, extract } from 'tar'
@@ -49,6 +49,11 @@ export interface ArchiveReader {
   bytes(path: string): Promise<Uint8Array>
   /** Every archived path under `prefix`, sorted, with `/` whatever the platform uses on disk. */
   list(prefix: string): Promise<string[]>
+  /**
+   * Removes the temporary directory a `.tgz` was unpacked into. A directory archive is
+   * read where it lies, so this does nothing to it. Safe to call twice.
+   */
+  close(): Promise<void>
 }
 
 export const MANIFEST = 'manifest.json'
@@ -58,7 +63,41 @@ export function documentPath(env: string, key: string, locale: string): string {
   return `envs/${env}/documents/${key}.${locale}.json`
 }
 
-const scratch = (what: string) => mkdtemp(join(tmpdir(), `quillet-${what}-`))
+/**
+ * A `.tgz` is staged and unpacked under `os.tmpdir()`, and what lands there is a full
+ * plain copy of the archive — private bytes included. Every one is tracked so that
+ * `finish` and `close` can remove it, and so that a run that never reaches either (a
+ * failed pack, a Ctrl-C) still does not leave the copy behind.
+ */
+const scratchDirs = new Set<string>()
+let sweeping = false
+
+async function scratch(what: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), `quillet-${what}-`))
+  scratchDirs.add(dir)
+  if (!sweeping) {
+    sweeping = true
+    // Synchronous: nothing asynchronous runs on the way out.
+    process.on('exit', () => {
+      for (const left of scratchDirs) {
+        try {
+          rmSync(left, { recursive: true, force: true })
+        } catch {
+          // Best effort: the process is already leaving.
+        }
+      }
+    })
+  }
+  return dir
+}
+
+async function discard(dir: string): Promise<void> {
+  scratchDirs.delete(dir)
+  await rm(dir, { recursive: true, force: true })
+}
+
+/** The scratch directories this process is still holding. */
+export const scratchDirectories = (): string[] => [...scratchDirs]
 
 async function writeInto(root: string, path: string, content: string | Uint8Array): Promise<void> {
   const file = join(root, ...path.split('/'))
@@ -92,10 +131,16 @@ export function openWriter(out: string, kind: 'dir' | 'tgz'): ArchiveWriter {
     finish: async (manifest) => {
       await file(MANIFEST, JSON.stringify(manifest, null, 2) + '\n')
       if (kind === 'tgz') {
-        await create(
-          { gzip: true, cwd: await root(), file: target, portable: true },
-          [...paths].sort(),
-        )
+        const staging = await root()
+        try {
+          await create(
+            { gzip: true, cwd: staging, file: target, portable: true },
+            [...paths].sort(),
+          )
+        } finally {
+          // The archive is the tar; the staged copy goes, packed or not.
+          await discard(staging)
+        }
       }
       return target
     },
@@ -122,7 +167,7 @@ async function walk(root: string, at = ''): Promise<string[]> {
   return found
 }
 
-function readerOver(root: string, source: string): ArchiveReader {
+function readerOver(root: string, source: string, unpackedInto?: string): ArchiveReader {
   const read = async (path: string) => {
     try {
       return await readFile(join(root, ...path.split('/')))
@@ -144,6 +189,9 @@ function readerOver(root: string, source: string): ArchiveReader {
     bytes: async (path) => new Uint8Array(await read(path)),
     list: async (prefix) =>
       (await walk(root)).filter((path) => path.startsWith(prefix)).sort((a, b) => (a < b ? -1 : 1)),
+    close: async () => {
+      if (unpackedInto) await discard(unpackedInto)
+    },
   }
 }
 
@@ -171,10 +219,14 @@ export async function openReader(path: string): Promise<ArchiveReader> {
     throw new CliError(`${target} is neither a backup directory nor a gzipped tar of one`)
   }
   const into = await scratch('restore')
+  const reader = readerOver(into, target, into)
   try {
     await extract({ cwd: into, file: target })
+    return await verified(reader, target)
   } catch (cause) {
+    // Nothing is handed back, so nothing can close it: the copy goes now.
+    await reader.close()
+    if (cause instanceof CliError) throw cause
     throw new CliError(`${target} could not be unpacked: ${(cause as Error).message}`, 1, { cause })
   }
-  return verified(readerOver(into, target), target)
 }
