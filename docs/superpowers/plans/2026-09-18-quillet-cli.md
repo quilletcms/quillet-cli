@@ -1544,8 +1544,6 @@ run(process.argv.slice(2), realIo(version)).then((code) => process.exit(code))
 
 Test `test/exports.test.ts`: `run(['--help'], io)` exits 0 and the help lists every group's first command; `run(['--version'], io)` prints the version. Prove the bin through a symlink as the SDK plan did.
 
-- [ ] **Step 1b: bootstrap commands (spec §4.1)** in `src/commands/auth.ts` (lane A's file, merged by now): `register --email <e> --name <n> --password-stdin [--api-url]` → `POST /api/v1/auth/register` `{ email, name, password }`, prints `Created account <e>.` (JSON: the user view; a 403/422 from a closed instance is the API's own message). `login --email <e> --password-stdin [--token-name <n>] [--expires <30d|90d|365d|never>]` → `POST /api/v1/auth/login` capturing the `set-cookie` header, `POST /api/v1/auth/tokens` `{ name, expiresIn }` with `cookie:` set (name default `quillet-cli on <os.hostname()>`, expiry default `90d`), store `{ keyId: tokenId, secret, savedAt }` for the API URL, `POST /api/v1/auth/logout` with the cookie (failure ignored), print `Signed in to <url> as <name> (<e>) with personal token <tokenId>.`; a 404 on `/auth/tokens` → `CliError` with the sentence in spec §4.1, exit 1, nothing stored. The password comes from stdin only; `--password-stdin` is required with `--email`. The three requests are made with `ctx.io.fetch` directly (no credential yet), through the same `withRetry` and `errorFromResponse` as the client. Tests: register happy path and closed-instance refusal; login mints and stores the token and logs out; 404 on tokens stores nothing; the password never appears in stdout/stderr; `--json` purity.
-
 - [ ] **Step 2: `assets upload --folder` name paths** — replace the id-only handling with `resolveFolder(ctx, value)` from `folders.ts`; test with a two-level path.
 
 - [ ] **Step 3: README** — sections: install; `quillet login`; `.quilletrc` and the `sync` section (one file shared with the SDK); the command groups with one example each; sync workflow (init, diff, push, pull, the lock file, conflicts and `--force`); backup and the lossy restore sentence; `--json` and exit codes; CI usage with `QUILLET_MANAGEMENT_KEY`; the two CMS prerequisites (personal tokens for owner commands, the import route for full-fidelity restore).
@@ -1559,8 +1557,6 @@ Test `test/exports.test.ts`: `run(['--help'], io)` exits 0 and the help lists ev
 ---
 
 ## Amendment 2026-09-19 (applied to the running lanes by message)
-
-Fresh-instance bootstrap (spec §4.1): Task 7 adds `register` and `login --email --password-stdin`, which mints a personal token through a password session; the CMS's personal-token routes are being built in parallel (`quillet-cms` branch `feat/personal-tokens`).
 
 The CLI is the authoring surface an LLM will drive, so: keys follow the CMS grammar in full (segments `[a-z0-9][a-z0-9._-]*`, `_index` as a last segment, `_schemas/<name>`, `_singletons/<name>`) in every command and in the sync layout; lane B adds `schemas get|put|delete`, `content translations`, `content review` and `content work-queue`; lane C accepts the reserved shapes and dotted segments in `parsePath`/`pathFor`/`scanLocal`/`inScope`, pulls `_schemas/` by name and pushes them first. `src/config.ts`'s scope-prefix regex (`PREFIX`) refuses a leading underscore today — Task 7 widens it to accept `_schemas/` and `_singletons/` with a test.
 
