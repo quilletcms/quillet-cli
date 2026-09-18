@@ -202,6 +202,19 @@ describe('keys revoke', () => {
     ])
     expect(stdoutOf(io)).toBe('Revoked key qk_2.\n')
   })
+  it('does nothing when the answer is no', async () => {
+    const api = fakeApi(routes)
+    // NO_COLOR, so the refusal can be compared as the sentence it is.
+    const io = fakeIo({
+      env: { ...env, NO_COLOR: '1' },
+      isTTY: true,
+      confirms: [false],
+      fetch: api.fetch,
+    })
+    expect(await run(['keys', 'revoke', 'qk_2'], io, [keys])).toBe(1)
+    expect(stderrOf(io)).toBe('Cancelled.\n')
+    expect(api.calls).toEqual([])
+  })
   it('refuses without a terminal, exit 2', async () => {
     const api = fakeApi(routes)
     const io = fakeIo({ env, fetch: api.fetch })

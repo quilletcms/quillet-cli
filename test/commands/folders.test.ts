@@ -144,6 +144,19 @@ describe('folders delete', () => {
     ])
     expect(stdoutOf(io)).toBe('Deleted folder images.\n')
   })
+  it('does nothing when the answer is no', async () => {
+    const api = fakeApi(routes)
+    // NO_COLOR, so the refusal can be compared as the sentence it is.
+    const io = fakeIo({
+      env: { ...env, NO_COLOR: '1' },
+      isTTY: true,
+      confirms: [false],
+      fetch: api.fetch,
+    })
+    expect(await run(['folders', 'delete', 'f2'], io, [folders])).toBe(1)
+    expect(stderrOf(io)).toBe('Cancelled.\n')
+    expect(api.calls.map((c) => c.method)).toEqual(['GET'])
+  })
   it('refuses without a terminal, exit 2', async () => {
     const api = fakeApi(routes)
     const io = fakeIo({ env, fetch: api.fetch })
