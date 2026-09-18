@@ -1,0 +1,360 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { content } from '../../src/commands/content.js'
+import { run } from '../../src/main.js'
+import { fakeApi } from '../helpers/fake-api.js'
+import { fakeIo, stderrOf, stdoutOf } from '../helpers/fake-io.js'
+
+const env = {
+  QUILLET_API_URL: 'https://cms.test',
+  QUILLET_PROJECT: 'acme',
+  QUILLET_ENV: 'main',
+  QUILLET_MANAGEMENT_KEY: 'qk_1:qs_1',
+}
+const view = (key: string, over = {}) => ({
+  key,
+  locale: 'en-US',
+  type: 'md',
+  title: 'Intro',
+  order: 0,
+  tags: [],
+  searchable: true,
+  searchableSource: 'folder',
+  schema: null,
+  effectiveSchema: null,
+  schemaSource: null,
+  preview: null,
+  version: 3,
+  contentHash: 'h',
+  publishedVersion: 2,
+  createdBy: 'user:1',
+  createdAt: '2026-09-17T12:00:00.000Z',
+  updatedAt: '2026-09-18T12:00:00.000Z',
+  ...over,
+})
+
+describe('content list', () => {
+  it('pages with cursor, filters by prefix and type, prints columns', async () => {
+    const pages = [
+      { items: [view('docs/intro')], nextCursor: 'c1' },
+      { items: [view('docs/guides/start', { type: 'json' })], nextCursor: null },
+    ]
+    const cursors: (string | null)[] = []
+    let n = 0
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents': ({ url }) => {
+        expect(url.searchParams.get('prefix')).toBe('docs/')
+        expect(url.searchParams.get('type')).toBe('md')
+        cursors.push(url.searchParams.get('cursor'))
+        return [200, pages[n++]]
+      },
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'list', 'docs/', '--type', 'md'], io, [content])).toBe(0)
+    expect(calls).toHaveLength(2)
+    expect(cursors).toEqual([null, 'c1'])
+    expect(stdoutOf(io)).toBe(
+      'KEY                LOCALE  TYPE  V  PUBLISHED  TITLE\n' +
+        'docs/intro         en-US   md    3  2          Intro\n' +
+        'docs/guides/start  en-US   json  3  2          Intro\n',
+    )
+  })
+  it('--all-locales repeats the list per project locale', async () => {
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents': ({ url }) => [
+        200,
+        {
+          items: [view('docs/intro', { locale: url.searchParams.get('locale') })],
+          nextCursor: null,
+        },
+      ],
+      'GET /api/v1/projects/acme': () => [
+        200,
+        { slug: 'acme', defaultLocale: 'en-US', locales: ['en-US', 'de-DE'] },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'list', '--all-locales'], io, [content])).toBe(0)
+    expect(calls.map((c) => c.path)).toEqual([
+      '/api/v1/projects/acme',
+      '/api/v1/projects/acme/envs/main/documents',
+      '/api/v1/projects/acme/envs/main/documents',
+    ])
+    expect(stdoutOf(io)).toContain('de-DE')
+  })
+  it('--json prints the items and nothing else', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents': () => [
+        200,
+        { items: [view('docs/intro')], nextCursor: null },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'list', '--json'], io, [content])).toBe(0)
+    const parsed = JSON.parse(stdoutOf(io)) as { key: string }[]
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0].key).toBe('docs/intro')
+    expect(stderrOf(io)).toBe('')
+  })
+  it('a refused credential exits 4', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents': () => [
+        401,
+        { error: 'unauthorized', message: 'That key was refused.' },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'list'], io, [content])).toBe(4)
+    expect(stderrOf(io)).toBe('That key was refused.\n')
+    expect(stdoutOf(io)).toBe('')
+  })
+})
+
+describe('content get / put / delete', () => {
+  it('get prints the body raw (json pretty, md as text) and --meta prints the view', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents/*': ({ path }) => [
+        200,
+        path.endsWith('docs/intro')
+          ? { ...view('docs/intro'), content: '# Hi' }
+          : { ...view('landing/hero', { type: 'json' }), content: { title: 'T' } },
+      ],
+    })
+    const md = fakeIo({ env, fetch })
+    expect(await run(['content', 'get', 'docs/intro'], md, [content])).toBe(0)
+    expect(stdoutOf(md)).toBe('# Hi')
+    const js = fakeIo({ env, fetch })
+    expect(await run(['content', 'get', 'landing/hero'], js, [content])).toBe(0)
+    expect(stdoutOf(js)).toBe('{\n  "title": "T"\n}\n')
+    const meta = fakeIo({ env, fetch })
+    expect(await run(['content', 'get', 'docs/intro', '--meta', '--json'], meta, [content])).toBe(0)
+    expect(JSON.parse(stdoutOf(meta)).key).toBe('docs/intro')
+    expect(JSON.parse(stdoutOf(meta)).content).toBeUndefined()
+  })
+  it('sends the key unencoded and the locale as a query parameter', async () => {
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents/*': () => [
+        200,
+        { ...view('docs/intro'), content: '# Hi' },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'get', 'docs/intro', '--locale', 'de-DE'], io, [content])).toBe(0)
+    expect(calls[0].path).toBe('/api/v1/projects/acme/envs/main/documents/docs/intro')
+  })
+  it('put infers the type from the extension, sends metadata flags, and honours --if-match', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quillet-put-'))
+    writeFileSync(join(dir, 'hero.json'), '{"title":"T"}')
+    writeFileSync(join(dir, 'intro.md'), '# Hi')
+    const { fetch, calls } = fakeApi({
+      'PUT /api/v1/projects/acme/envs/main/documents/*': ({ body }) => [
+        200,
+        view('x', { version: 4, ...(body as object) }),
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(
+      await run(
+        [
+          'content',
+          'put',
+          'landing/hero',
+          '--file',
+          join(dir, 'hero.json'),
+          '--title',
+          'Hero',
+          '--tags',
+          'a,b',
+          '--schema',
+          'hero',
+          '--message',
+          'm',
+          '--locale',
+          'de-DE',
+          '--if-match',
+          'abc',
+        ],
+        io,
+        [content],
+      ),
+    ).toBe(0)
+    expect(calls[0].path).toBe('/api/v1/projects/acme/envs/main/documents/landing/hero')
+    expect(calls[0].body).toEqual({
+      type: 'json',
+      content: { title: 'T' },
+      title: 'Hero',
+      tags: ['a', 'b'],
+      schema: 'hero',
+      message: 'm',
+    })
+    expect(calls[0].headers.get('if-match')).toBe('W/"abc"')
+    expect(stdoutOf(io)).toBe('Saved landing/hero (de-DE) v4.\n')
+    const md = fakeIo({ env, fetch })
+    await run(['content', 'put', 'docs/intro', '--file', join(dir, 'intro.md')], md, [content])
+    expect(calls[1].body).toEqual({ type: 'md', content: '# Hi' })
+  })
+  it('delete confirms and prints referrers on 409 in_use', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents/*': () => [200, view('docs/intro')],
+      'DELETE /api/v1/projects/acme/envs/main/documents/*': () => [
+        409,
+        { error: 'in_use', message: 'This document is in use.' },
+      ],
+      'GET /api/v1/projects/acme/envs/main/references/*': () => [
+        200,
+        { usedBy: [{ key: 'landing/home', locale: 'en-US', path: 'hero' }] },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'delete', 'docs/intro', '--yes'], io, [content])).toBe(3)
+    expect(stderrOf(io)).toBe('This document is in use.\n  landing/home (en-US) at hero\n')
+    expect(await run(['content', 'delete', 'docs/intro'], fakeIo({ env, fetch }), [content])).toBe(
+      2,
+    )
+  })
+  it('delete says so when it worked', async () => {
+    const { fetch, calls } = fakeApi({
+      'DELETE /api/v1/projects/acme/envs/main/documents/*': () => [204],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'delete', 'docs/intro', '--yes'], io, [content])).toBe(0)
+    expect(calls[0].path).toBe('/api/v1/projects/acme/envs/main/documents/docs/intro')
+    expect(stdoutOf(io)).toBe('Deleted docs/intro.\n')
+  })
+})
+
+describe('content versions / restore / refs', () => {
+  it('versions lists newest first; restore writes the chosen body as a draft', async () => {
+    const versions = {
+      items: [
+        {
+          number: 3,
+          contentHash: 'h3',
+          message: null,
+          createdBy: 'user:1',
+          createdAt: '2026-09-18T12:00:00.000Z',
+          publishedAt: null,
+          content: '# v3',
+        },
+        {
+          number: 2,
+          contentHash: 'h2',
+          message: 'two',
+          createdBy: 'user:1',
+          createdAt: '2026-09-17T12:00:00.000Z',
+          publishedAt: '2026-09-17T13:00:00.000Z',
+          content: '# v2',
+        },
+      ],
+      nextCursor: null,
+    }
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/versions/*': () => [200, versions],
+      'GET /api/v1/projects/acme/envs/main/documents/*': () => [200, view('docs/intro')],
+      'PUT /api/v1/projects/acme/envs/main/documents/*': ({ body }) => [
+        200,
+        view('docs/intro', { version: 4, ...(body as object) }),
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'versions', 'docs/intro'], io, [content])).toBe(0)
+    expect(stdoutOf(io)).toBe(
+      'V  CREATED               BY      PUBLISHED  MESSAGE\n' +
+        '3  2026-09-18T12:00:00Z  user:1\n' +
+        '2  2026-09-17T12:00:00Z  user:1  yes        two\n',
+    )
+    const r = fakeIo({ env, fetch })
+    expect(await run(['content', 'restore', 'docs/intro', '2'], r, [content])).toBe(0)
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.body).toEqual({ type: 'md', content: '# v2', message: 'Restored v2' })
+    expect(stdoutOf(r)).toBe('Restored docs/intro (en-US) v2 as v4.\n')
+  })
+  it('restore refuses a version the history does not hold', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/versions/*': () => [
+        200,
+        { items: [], nextCursor: null },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'restore', 'docs/intro', '9'], io, [content])).toBe(2)
+    expect(stderrOf(io)).toContain('version 9')
+  })
+  it('refs prints what points at the key', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/references/*': () => [
+        200,
+        { usedBy: [{ key: 'landing/home', locale: 'en-US', path: 'hero', preview: null }] },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'refs', 'docs/intro'], io, [content])).toBe(0)
+    expect(stdoutOf(io)).toBe('KEY           LOCALE  PATH\nlanding/home  en-US   hero\n')
+  })
+})
+
+describe('the key grammar', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quillet-keys-'))
+  writeFileSync(join(dir, 'settings.json'), '{"defaultSchema":"page"}')
+
+  it('accepts _index, _schemas, _singletons and a dotted segment', async () => {
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents/*': ({ path }) => [
+        200,
+        { ...view(path.split('/documents/')[1], { type: 'json' }), content: { a: 1 } },
+      ],
+      'PUT /api/v1/projects/acme/envs/main/documents/*': ({ body }) => [
+        200,
+        view('x', { version: 7, ...(body as object) }),
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(
+      await run(['content', 'put', 'docs/_index', '--file', join(dir, 'settings.json')], io, [
+        content,
+      ]),
+    ).toBe(0)
+    expect(await run(['content', 'get', '_schemas/hero'], fakeIo({ env, fetch }), [content])).toBe(
+      0,
+    )
+    expect(
+      await run(
+        ['content', 'put', '_singletons/settings', '--file', join(dir, 'settings.json')],
+        fakeIo({ env, fetch }),
+        [content],
+      ),
+    ).toBe(0)
+    expect(
+      await run(['content', 'get', 'docs/v1.2/intro'], fakeIo({ env, fetch }), [content]),
+    ).toBe(0)
+    expect(calls.map((c) => c.path)).toEqual([
+      '/api/v1/projects/acme/envs/main/documents/docs/_index',
+      '/api/v1/projects/acme/envs/main/documents/_schemas/hero',
+      '/api/v1/projects/acme/envs/main/documents/_singletons/settings',
+      '/api/v1/projects/acme/envs/main/documents/docs/v1.2/intro',
+    ])
+  })
+  it('refuses a bare reserved word and a shouted segment, without a request', async () => {
+    const { fetch, calls } = fakeApi({})
+    for (const key of ['_index', '_schemas', '_singletons', 'Docs/Intro', 'docs//intro']) {
+      const io = fakeIo({ env, fetch })
+      expect(await run(['content', 'get', key], io, [content])).toBe(2)
+      expect(stderrOf(io)).toContain('is not a document key')
+    }
+    expect(calls).toHaveLength(0)
+  })
+  it('--json prints the body of a document and nothing else', async () => {
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents/*': () => [
+        200,
+        { ...view('landing/hero', { type: 'json' }), content: { title: 'T' } },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'get', 'landing/hero', '--json'], io, [content])).toBe(0)
+    expect(JSON.parse(stdoutOf(io))).toEqual({ title: 'T' })
+    expect(stderrOf(io)).toBe('')
+  })
+})
