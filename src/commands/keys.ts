@@ -54,7 +54,7 @@ export const keys: CommandGroup = {
 
     group
       .command('create')
-      .description('mint a key; its secret is shown once (personal token only)')
+      .description('mint a key; --env binds it to one environment (personal token only)')
       .argument('<name>', 'what the key is called')
       .requiredOption('--kind <kind>', `one of ${KINDS.join(', ')}`)
       .requiredOption('--scopes <list>', `comma separated, from ${SCOPES.join(', ')}`)

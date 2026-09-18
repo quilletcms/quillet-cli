@@ -44,7 +44,7 @@ export const projects: CommandGroup = {
 
     group
       .command('create')
-      .description('create a project (personal token only)')
+      .description('create a project; --env names its environment (personal token only)')
       .argument('<slug>', 'the project slug')
       .requiredOption('--name <name>', 'what the project is called')
       .requiredOption('--locales <list>', 'the locales it is authored in, comma separated')
