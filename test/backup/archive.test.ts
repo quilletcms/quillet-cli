@@ -70,6 +70,13 @@ describe('archive', () => {
     }
   })
 
+  it('refuses a directory that holds no manifest, and a format it cannot read', async () => {
+    await expect(openReader(temp())).rejects.toThrow(/holds no manifest\.json/)
+    const next = join(temp(), 'next')
+    await openWriter(next, 'dir').finish({ ...manifest, format: 2 as unknown as 1 })
+    await expect(openReader(next)).rejects.toThrow(/format 2 archive; this CLI reads format 1/)
+  })
+
   it('refuses a path that is neither a directory nor a gzipped tar', async () => {
     const file = join(temp(), 'notes.txt')
     writeFileSync(file, 'hello')

@@ -147,6 +147,17 @@ function readerOver(root: string, source: string): ArchiveReader {
   }
 }
 
+/** A reader is only handed back for an archive this version of the format can read. */
+async function verified(reader: ArchiveReader, source: string): Promise<ArchiveReader> {
+  const manifest = await reader.manifest().catch(() => {
+    throw new CliError(`${source} is not a Quillet backup: it holds no ${MANIFEST}`)
+  })
+  if (manifest.format !== 1) {
+    throw new CliError(`${source} is a format ${manifest.format} archive; this CLI reads format 1`)
+  }
+  return reader
+}
+
 /**
  * A directory, or a gzipped tar of one — told apart by the magic bytes rather than the
  * name, so a `.tar.gz` or a downloaded file with no extension reads the same (spec §8.1).
@@ -155,7 +166,7 @@ export async function openReader(path: string): Promise<ArchiveReader> {
   const target = resolve(path)
   const found = await stat(target).catch(() => null)
   if (!found) throw new CliError(`${target} does not exist`)
-  if (found.isDirectory()) return readerOver(target, target)
+  if (found.isDirectory()) return verified(readerOver(target, target), target)
   if (!(await looksGzipped(target))) {
     throw new CliError(`${target} is neither a backup directory nor a gzipped tar of one`)
   }
@@ -165,5 +176,5 @@ export async function openReader(path: string): Promise<ArchiveReader> {
   } catch (cause) {
     throw new CliError(`${target} could not be unpacked: ${(cause as Error).message}`, 1, { cause })
   }
-  return readerOver(into, target)
+  return verified(readerOver(into, target), target)
 }
