@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { PathSerializer } from 'openapi-fetch'
 import { must, type Api } from '../api/client.js'
-import { AuthError, CliError, UsageError } from '../api/errors.js'
+import { CliError, UsageError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { Io } from '../io.js'
 import {
@@ -110,8 +110,9 @@ const archivedVersion = (version: VersionView): VersionView & { body: unknown } 
 /**
  * Walks a project into an archive in the order §8.1 lays it out: the project, its
  * environments and folders, then each environment's documents with their history,
- * then the files, then the owner-only lists. Anything the credential may not read is
- * recorded in `skipped` and the backup still succeeds (spec §8.2).
+ * then the files. Anything the credential may not read, and the two lists this tool
+ * does not hold at all, are recorded in `skipped` and the backup still succeeds
+ * (spec §8.2).
  */
 export async function exportProject(
   api: Api,
@@ -278,23 +279,14 @@ export async function exportProject(
     counts.bytes = sizes.reduce((total, n) => total + n, 0)
   }
 
-  // Owner-only lists: a `cli` key is refused both, and the backup says so rather than failing.
-  const skip = (what: string, err: unknown) => {
-    if (!(err instanceof AuthError)) throw err
-    skipped.push({ what, reason: err.message })
-  }
-  try {
-    const keys = must(await api.GET('/api/v1/projects/{project}/keys', { params: { path } }))
-    await writer.file('keys.json', json(keys))
-  } catch (err) {
-    skip('keys', err)
-  }
-  try {
-    const members = must(await api.GET('/api/v1/projects/{project}/members', { params: { path } }))
-    await writer.file('members.json', json(members))
-  } catch (err) {
-    skip('members', err)
-  }
+  // Keys and members are not this tool's to hold. The CLI operates the data of a
+  // project it is pointed at; who may open it and with what credential is decided on
+  // the dashboard, so an archive carries neither list — and says so in `skipped`,
+  // where a reader looking for `keys.json` will find out why there is none.
+  skipped.push(
+    { what: 'keys', reason: 'API keys are managed on the dashboard and are not exported.' },
+    { what: 'members', reason: 'Members are managed on the dashboard and are not exported.' },
+  )
 
   const manifest: Manifest = {
     format: 1,

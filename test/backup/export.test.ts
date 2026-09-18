@@ -80,9 +80,14 @@ describe('exportProject', () => {
         assets: 2,
         bytes: ASSET_BYTES.as1.length + ASSET_BYTES.as2.length,
       },
+      // Neither list is this tool's to hold; the archive says so rather than
+      // leaving a reader to wonder where keys.json went.
       skipped: [
-        { what: 'keys', reason: expect.stringContaining('owner role') },
-        { what: 'members', reason: expect.stringContaining('owner role') },
+        { what: 'keys', reason: 'API keys are managed on the dashboard and are not exported.' },
+        {
+          what: 'members',
+          reason: 'Members are managed on the dashboard and are not exported.',
+        },
       ],
     })
     expect(await reader.json('project.json')).toEqual(PROJECT)
@@ -153,11 +158,12 @@ describe('exportProject', () => {
     await expect(walk(backupFake(), { envs: ['nope'] })).rejects.toThrow(/it has main, staging/)
   })
 
-  it('keeps keys.json and members.json when the credential may read them', async () => {
-    const { manifest, reader } = await walk(backupFake({ ownerRoutes: 'ok' }))
-    expect(manifest.skipped).toEqual([])
-    expect(await reader.json('keys.json')).toEqual([])
-    expect(await reader.json('members.json')).toEqual([])
+  it('never asks for keys or members, and writes neither file', async () => {
+    const fake = backupFake()
+    const { reader } = await walk(fake)
+    expect(fake.calls.map((c) => c.path).filter((p) => /\/(keys|members)$/.test(p))).toEqual([])
+    await expect(reader.json('keys.json')).rejects.toThrow()
+    await expect(reader.json('members.json')).rejects.toThrow()
   })
 
   it('stops the walk on the first failure, with nothing left running', async () => {
