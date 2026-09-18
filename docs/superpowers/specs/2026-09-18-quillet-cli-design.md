@@ -95,7 +95,7 @@ Why no password login: accounts that arrived through GitHub or Google have no pa
 
 `openapi-fetch` over `api/schema.ts`, so every path, parameter and body is typed against the CMS contract. Basic auth on every request. Retries on 429 and 503 for idempotent methods only, honouring `Retry-After` up to five seconds, else 250 ms doubling, two attempts. `User-Agent: quillet-cli/<version>`.
 
-Errors are one class tree: `CliError` with `exitCode`, and `ApiError` beneath it carrying the envelope's `error` code, `message`, and `fields` from a 422 (dotted paths → messages, printed one per line as `  locale: Unknown locale.`). `ConflictError` for 409 (`in_use`, `base_mismatch`, `conflict`) with the envelope's detail, `AuthError` for 401 and the key-kind 403s, `NotFoundError` for 404. A thrown fetch is a `NetworkError` naming only the origin.
+Errors are one class tree: `CliError` with `exitCode`; `ApiError` beneath it carrying the API's `status`, the envelope's `error` code, `message`, `fields` from a 422 (dotted paths → messages, printed one per line as `  locale: Unknown locale.`) and the envelope's other fields as `details` — a 409 (`in_use`, `base_mismatch`, `conflict`) is an `ApiError` with exit code 3, a 404 one with exit code 1; `AuthError` (exit 4) for 401 and every 403; `UsageError` (exit 2) and `DecisionError` (exit 3) for the CLI's own refusals; `NetworkError` for a thrown fetch, naming only the origin.
 
 ### 5.2 Output
 
