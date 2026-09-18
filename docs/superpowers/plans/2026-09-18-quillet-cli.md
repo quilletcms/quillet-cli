@@ -1556,6 +1556,10 @@ Test `test/exports.test.ts`: `run(['--help'], io)` exits 0 and the help lists ev
 
 ---
 
+## Amendment 2026-09-19 (applied to the running lanes by message)
+
+The CLI is the authoring surface an LLM will drive, so: keys follow the CMS grammar in full (segments `[a-z0-9][a-z0-9._-]*`, `_index` as a last segment, `_schemas/<name>`, `_singletons/<name>`) in every command and in the sync layout; lane B adds `schemas get|put|delete`, `content translations`, `content review` and `content work-queue`; lane C accepts the reserved shapes and dotted segments in `parsePath`/`pathFor`/`scanLocal`/`inScope`, pulls `_schemas/` by name and pushes them first. `src/config.ts`'s scope-prefix regex (`PREFIX`) refuses a leading underscore today — Task 7 widens it to accept `_schemas/` and `_singletons/` with a test.
+
 ## Self-review
 
 **Spec coverage.** §2 package and `run(argv, io)`: Tasks 1, 2, 7. §3 config with the `sync` section: Task 2. §4 credentials and `login`: Tasks 2, 3. §5 client, output, exit codes, confirmation: Tasks 1, 2 (`Printer`, `Context.confirm`). §6 every row: Tasks 3 and 4 (tables), 5 (`init`…`status`), 6 (`backup`, `restore`). §7 sync: Task 5, with the hash rule pinned against the CMS. §8 backup format, export walk, lossy restore: Task 6. §9 repo, tests, integration, CI: Tasks 1 and 7. §10 the CMS follow-ups: named in the README (Task 7) and the personal-token hint in `Printer.error` (Task 3).

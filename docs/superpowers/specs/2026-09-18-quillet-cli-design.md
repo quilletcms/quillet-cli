@@ -139,9 +139,13 @@ Every command accepts the global flags `--api-url`, `--project`, `--env`, `--loc
 | `content versions <key> [--limit]` | `GET …/versions/*key` | |
 | `content restore <key> --version <n>` | `versions?bodies=1` then `PUT` | writes that version's body as a new draft with the message `Restored v<n>` |
 | `content refs <key>` | `GET …/references/*key` | what points at this key |
+| `content translations <key>` | `GET …/translations/*key` | every project locale: `source`, `missing`, `partial` or `translated`, what it still inherits, and its review state |
+| `content review <key> --locale <l>` | `GET …/translations/*key` then `POST …/translations/*key/review` | records that the translation was read against the source's current version; a 409 means one of them moved |
+| `content work-queue [--view] [--prefix] [--locale] [--schema] [--limit]` | `GET …/work-queue` | what is unfinished: unpublished changes, missing or partial translations, translations whose source moved on — the list an LLM or an editor works through |
 | `publish <keys…> [--locale] [--impact]` | `GET …/publish-impact/*key` then `POST …/publish` | `--impact` prints what changes and exits without publishing; without it the impact is shown once before the confirmation on a TTY |
 | `unpublish <keys…>` | `POST …/unpublish` | |
 | `schemas list` | `GET …/schemas` | draft vs published versions, document counts |
+| `schemas get <name>`, `schemas put <name> --file <schema.json> [--message]`, `schemas delete <name>` | `GET`/`PUT`/`DELETE …/documents/_schemas/<name>` | a component is a document under the reserved `_schemas/` folder; `put` writes the JSON Schema body as a draft, `delete` is refused with 409 `in_use` while anything is bound to it |
 | `schemas validate <name> [--published]` | `POST …/schemas/:name/validate` | one line per failing document, exit 1 when any fail |
 | `types [--out <file>] [--draft]` | `GET …/types` | identical behaviour to the SDK's generator: `If-None-Match` from the file's first line, `wrote` or `is up to date` |
 | `assets list [--q --mime --folder --visibility]` | `GET /projects/:p/assets` | |
@@ -156,6 +160,10 @@ Every command accepts the global flags `--api-url`, `--project`, `--env`, `--loc
 | `init`, `pull`, `push`, `diff`, `status` | `sync/diff`, `sync/bulk`, `documents` | §7 |
 | `backup`, `restore` | many | §8 |
 
+Keys follow the CMS's grammar in full: segments of lower-case letters, digits, dots, hyphens and underscores, plus the reserved shapes `_index` as a last segment (a folder's settings, `docs/_index`, or the root's `_index`), `_schemas/<name>` (a component) and `_singletons/<name>` (a singleton). Folder settings, components and singletons are therefore authored with the ordinary `content` commands and synced with the ordinary sync workflow; `schemas get|put|delete` are sugar over `_schemas/`.
+
+**Why this surface is this wide.** The CLI is the authoring interface an LLM will drive: it must be able to create components, pages and folder settings, write and translate documents, mark translations reviewed, see what is unfinished, upload and organise files, and publish — everything the dashboard can do to content — with `--json` on every command and no interactive step under `--yes`. The documentation site's multilingual content will be produced this way.
+
 A command on an owner route run with a key gets the API's own message (`This needs the owner role, which an API key never has.`) followed by one line from the CLI: `Sign in with a personal token to do this.` Exit 4.
 
 ## 7. Sync
@@ -168,7 +176,7 @@ Writes the `sync` section into `.quilletrc` (creating the file with `apiUrl` and
 
 ### 7.2 Layout
 
-`<contentDir>/<key>.<locale>.<ext>` with `ext` `json`, `md` or `txt` by document type; a folder's `_index` at `<contentDir>/<folder>/_index.<locale>.json`. A `json` file holds the body only; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar `<key>.<locale>.meta.json` when any of them is set, so a Markdown file stays a Markdown file. The content hash the lock and `sync/diff` use is the CMS's `contentHash` (`apps/api/src/documents/content-hash.ts`): sha256, hex, over the body serialised as canonical JSON — every object's keys sorted, arrays in their own order, `undefined` as the bare token `undefined`. `sync/layout.ts` reimplements exactly that, its unit test pins known bodies to known digests, and the integration suite asserts the local digest equals the API's `contentHash` for every pushed document. A `md` or `text` body is the string itself, hashed as a JSON string.
+`<contentDir>/<key>.<locale>.<ext>` with `ext` `json`, `md` or `txt` by document type; a folder's `_index` at `<contentDir>/<folder>/_index.<locale>.json` (the root's at `<contentDir>/_index.<locale>.json`); components at `<contentDir>/_schemas/<name>.<locale>.json` and singletons at `<contentDir>/_singletons/<name>.<locale>.json`, so a scope of `_schemas/` syncs an environment's components like any other folder. `push` sends `_schemas/` documents in a batch of their own first, so bodies bound to a new component validate. A `json` file holds the body only; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar `<key>.<locale>.meta.json` when any of them is set, so a Markdown file stays a Markdown file. The content hash the lock and `sync/diff` use is the CMS's `contentHash` (`apps/api/src/documents/content-hash.ts`): sha256, hex, over the body serialised as canonical JSON — every object's keys sorted, arrays in their own order, `undefined` as the bare token `undefined`. `sync/layout.ts` reimplements exactly that, its unit test pins known bodies to known digests, and the integration suite asserts the local digest equals the API's `contentHash` for every pushed document. A `md` or `text` body is the string itself, hashed as a JSON string.
 
 ### 7.3 Lock
 
