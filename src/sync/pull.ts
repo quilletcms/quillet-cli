@@ -185,8 +185,19 @@ export async function pull(
     }
     const found = byIdentity.get(id) ?? null
     const localHash = found ? contentHash(readBody(found)) : null
-    const localMeta = found ? readMeta(contentDir, found.key, found.locale) : null
     const fields = normaliseMeta(metaOf(view))
+    // A sidecar that cannot be parsed is still local work, and it is the one thing
+    // `--force` has to be able to run over: reading it must not end the pull the way
+    // an unreadable *body* does. Without `--force` it counts as changed and says why;
+    // with it, `writeDoc` replaces it like any other file the server owns.
+    let unreadableMeta: string | null = null
+    let localMeta: Meta | null = null
+    try {
+      localMeta = found ? readMeta(contentDir, found.key, found.locale) : null
+    } catch (cause) {
+      if (!(cause instanceof CliError)) throw cause
+      unreadableMeta = (cause as Error).message
+    }
     const localChanged =
       localHash !== null && (entry ? localHash !== entry.hash : localHash !== remoteHash)
     // The sidecar is local work as much as the body is: a title edited while the body
@@ -195,8 +206,10 @@ export async function pull(
     // from, and calling a first sidecar a change would make every adopted document a
     // conflict that `status` reads as unchanged.
     const metaChanged =
-      found !== null && entry !== null && !sameMeta(localMeta, entry.meta ?? null)
+      unreadableMeta !== null ||
+      (found !== null && entry !== null && !sameMeta(localMeta, entry.meta ?? null))
     if ((localChanged || metaChanged) && !options.force) {
+      if (unreadableMeta) problems.push(unreadableMeta)
       const remoteChanged = entry
         ? remoteHash !== entry.hash || !sameMeta(fields, entry.meta ?? null)
         : true
