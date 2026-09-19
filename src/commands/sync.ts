@@ -74,10 +74,10 @@ const carriedByDefault = (entry: DiffEntry): boolean =>
  * their metadata is staying behind when it is on its way.
  */
 function metaNotes(
-  report: DiffReport,
+  entries: DiffEntry[],
   carries: (entry: DiffEntry) => boolean = carriedByDefault,
 ): Array<{ entry: DiffEntry; note: string; sent: boolean }> {
-  return report.entries
+  return entries
     .filter((entry) => entry.metaChanged)
     .map((entry) => {
       const sent = carries(entry)
@@ -217,7 +217,7 @@ async function runDiff(ctx: Context): Promise<void> {
     }
   }
   warnIgnored(ctx, root, found.ignored)
-  warnMeta(ctx, metaNotes(found))
+  warnMeta(ctx, metaNotes(found.entries))
   if (!ctx.flags.json) ctx.out.done(summarise(found))
   if (found.counts.conflict) {
     throw new DecisionError(
@@ -228,7 +228,7 @@ async function runDiff(ctx: Context): Promise<void> {
 
 async function status(ctx: Context): Promise<void> {
   const { report: found } = await report(ctx)
-  warnMeta(ctx, metaNotes(found))
+  warnMeta(ctx, metaNotes(found.entries))
   ctx.out.done(summarise(found), found.counts)
   if (found.counts.conflict) {
     throw new DecisionError(
@@ -272,7 +272,7 @@ async function push(
   const going = new Set(planned.upserts.map(idOf))
   warnMeta(
     ctx,
-    metaNotes(found, (entry) => going.has(idOf(entry))).filter((note) => !note.sent),
+    metaNotes(found.entries, (entry) => going.has(idOf(entry))).filter((note) => !note.sent),
   )
 
   if (options.dryRun) {
@@ -348,6 +348,9 @@ async function pull(ctx: Context, options: { force?: boolean }, prelude?: string
   for (const entry of out.kept) {
     ctx.out.raw(`kept ${entry.key} (${entry.locale}) — ${entry.status}\n`)
   }
+  // The verdict is about the body: a sidecar kept alongside it needs saying too, in
+  // the same words `diff` and `push` use for it.
+  warnMeta(ctx, metaNotes(out.kept))
   for (const path of out.removed) ctx.out.raw(`removed ${relative(root, path)}\n`)
   ctx.out.done(
     `${prelude ? `${prelude} ` : ''}Wrote ${out.written.length}, kept ${out.kept.length}, removed ${out.removed.length}.`,
