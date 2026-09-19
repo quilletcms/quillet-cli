@@ -172,7 +172,9 @@ authors, timestamps, asset ids and bytes, and publish pointers come back as they
 `--publish` is not needed and is refused: whatever was live is live again.
 
 `--env <target>` restores one environment: the archive's environment of that key when it has one,
-else the archive's default, written into `<target>`. Without `--env`, every archived environment is
+else the archive's default, written into `<target>`. The flag and only the flag — a `QUILLET_ENV`
+or a `.quilletrc` `env` says where the rest of the CLI works and never narrows a restore. Without
+`--env`, every archived environment is
 restored into the environment of its own name, and the command lists any the project has not got
 and stops before staging anything. **Every target environment must be empty** — an import
 reproduces a state rather than merging into one. `--dry-run` stages, prints what would be uploaded

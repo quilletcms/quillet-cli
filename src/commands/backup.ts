@@ -138,9 +138,11 @@ async function throughImport(
 ): Promise<void> {
   const api = ctx.api()
   const project = ctx.project()
-  // A named target restores one archive environment into it; without one, every
-  // environment in the archive goes into the environment of its own name.
-  const target = ctx.config().env
+  // The `--env` flag, and only the flag: spec §8.3 binds the narrowing to it, so a
+  // `QUILLET_ENV` or a `.quilletrc` that names the environment the rest of the CLI
+  // works in does not silently shrink a whole-project restore to one environment.
+  // Without the flag every archive environment goes into the one of its own name.
+  const target = ctx.flags.env
   if (!target) await assertEnvironments(ctx, reader)
 
   const { staged, environments } = await stageOrSayThereIsNoRoute(ctx, reader, target)
