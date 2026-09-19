@@ -126,6 +126,40 @@ describe('publish', () => {
     expect(await run(['publish', 'pages/home'], alone, [publish])).toBe(1)
     expect(stderrOf(alone)).toContain('Publish "components/hero-a" first.')
   })
+  it('lets a schema and the documents bound to it go in one batch, and lets the publish decide', async () => {
+    const schemaFirst = {
+      problems: { schema: 'Publish the schema "page" first.' },
+      blockers: [{ path: 'schema', message: 'Publish the schema "page" first.', target: null }],
+    }
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/publish-impact/*': ({ path }) => {
+        const key = path.split('/publish-impact/')[1]
+        return [200, key === 'pages/home' ? impact(key, schemaFirst) : impact(key)]
+      },
+      'POST /api/v1/projects/acme/envs/main/publish': () => [
+        200,
+        { results: [result('_schemas/page'), result('pages/home')] },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    // The preflight cannot see the schema in this batch, and a changed schema
+    // could never be named by a target at all: the publish itself is the authority.
+    expect(await run(['publish', '_schemas/page', 'pages/home'], io, [publish])).toBe(0)
+    expect(calls.at(-1)?.path).toBe('/api/v1/projects/acme/envs/main/publish')
+    expect(calls.at(-1)?.body).toEqual({
+      documents: [{ key: '_schemas/page' }, { key: 'pages/home' }],
+    })
+    expect(stderrOf(io)).toContain('Publish the schema "page" first.')
+
+    // Alone, nothing in the batch can satisfy it: refused before the POST as before.
+    const alone = fakeIo({ env, fetch })
+    const before = calls.length
+    expect(await run(['publish', 'pages/home'], alone, [publish])).toBe(1)
+    expect(stderrOf(alone)).toContain('Publish the schema "page" first.')
+    expect(calls.slice(before).map((c) => c.path)).toEqual([
+      '/api/v1/projects/acme/envs/main/publish-impact/pages/home',
+    ])
+  })
   it('asks on a terminal and takes --yes, and prints one JSON document under --json', async () => {
     const { fetch } = fakeApi({
       'GET /api/v1/projects/acme/envs/main/publish-impact/*': () => [200, impact('docs/intro')],
