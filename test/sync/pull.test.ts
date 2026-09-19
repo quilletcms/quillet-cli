@@ -335,6 +335,48 @@ describe('pull', () => {
     })
   })
 
+  it('keeps a document whose sidecar cannot be read, and replaces it under --force', async () => {
+    const files = {
+      'docs/fresh.en-US.json': '{\n  "a": 1\n}\n',
+      'docs/fresh.en-US.meta.json': '{ not json',
+    }
+    const id = lockKey('docs/fresh', 'en-US')
+    const lock: Lock = { [id]: { version: 1, hash: contentHash({ a: 1 }) } }
+    const remote = () =>
+      server([
+        {
+          key: 'docs/fresh',
+          locale: 'en-US',
+          type: 'json',
+          content: { a: 1 },
+          version: 1,
+          title: 'Fresh',
+        },
+      ])
+
+    // An unreadable sidecar is local work nobody can compare: kept, and said out loud.
+    const dir = workingCopy(files)
+    const out = await pull(remote().api, 'acme', 'main', dir, docsScope, ['en-US'], lock, {
+      force: false,
+    })
+    expect(out.written).toEqual([])
+    expect(out.kept.map((e) => [e.key, e.metaChanged])).toEqual([['docs/fresh', true]])
+    expect(out.problems).toHaveLength(1)
+    expect(out.problems[0]).toMatch(/is not valid JSON/)
+    expect(read(dir, 'docs/fresh.en-US.meta.json')).toBe('{ not json')
+    // The rest of the pull is unaffected: the whole run used to abort here.
+    expect(out.lock[id]).toEqual(lock[id])
+
+    // --force is the documented way out, so it must not be the one thing that cannot run.
+    const forced = workingCopy(files)
+    const again = await pull(remote().api, 'acme', 'main', forced, docsScope, ['en-US'], lock, {
+      force: true,
+    })
+    expect(again.written).toHaveLength(1)
+    expect(again.problems).toEqual([])
+    expect(JSON.parse(read(forced, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'Fresh' })
+  })
+
   it('keeps a sidecar edited locally when the body has not changed, and reports it', async () => {
     const dir = workingCopy({
       'docs/fresh.en-US.json': '{\n  "a": 1\n}\n',
