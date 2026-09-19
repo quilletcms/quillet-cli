@@ -503,8 +503,18 @@ const pullRoutes = (): Record<string, Route> => ({
 describe('pull', () => {
   it('writes what the server holds, keeps local work, and writes the lock', async () => {
     const root = repo({
-      files: { 'content/docs/intro.en-US.md': '# Mine', 'content/docs/mine.en-US.md': '# New' },
-      lock: { [lockKey('docs/intro', 'en-US')]: { version: 3, hash: contentHash('# Base') } },
+      files: {
+        'content/docs/intro.en-US.md': '# Mine',
+        'content/docs/intro.en-US.meta.json': '{ "title": "Mine" }',
+        'content/docs/mine.en-US.md': '# New',
+      },
+      lock: {
+        [lockKey('docs/intro', 'en-US')]: {
+          version: 3,
+          hash: contentHash('# Base'),
+          meta: { title: 'Base' },
+        },
+      },
     })
     const shell = io(root, pullRoutes())
     expect(await run(['pull'], shell, [sync])).toBe(0)
@@ -512,6 +522,8 @@ describe('pull', () => {
     expect(readFileSync(join(root, 'content', 'docs', 'intro.en-US.md'), 'utf8')).toBe('# Mine')
     expect(stdoutOf(shell)).toContain('kept docs/intro (en-US)')
     expect(stdoutOf(shell)).toContain('docs/mine (en-US)')
+    // The sidecar was kept too, and the verdict line alone does not say so.
+    expect(stderrOf(shell)).toContain('docs/intro (en-US): the sidecar changed')
 
     const forced = io(root, pullRoutes())
     expect(await run(['pull', '--force'], forced, [sync])).toBe(0)
