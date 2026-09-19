@@ -229,8 +229,10 @@ export async function pull(
     try {
       path = writeDoc(contentDir, view.key, view.locale, view.type as DocType, view.content, fields)
     } catch (cause) {
-      // A body the layout cannot hold is the server's problem to fix, not a reason to
-      // abandon the rest of the pull — and nothing about it goes into the lock.
+      // A body the layout cannot hold is the server's to fix; a path that runs through
+      // a symbolic link is this working tree's. Either way it is one document's problem
+      // and not a reason to abandon the rest of the pull — and nothing about it goes
+      // into the lock.
       problems.push((cause as Error).message)
       continue
     }
