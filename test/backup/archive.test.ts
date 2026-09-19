@@ -1,6 +1,6 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CliError } from '../../src/api/errors.js'
 import {
@@ -109,6 +109,23 @@ describe('archive', () => {
     await reader.close()
     expect(existsSync(join(dir, MANIFEST))).toBe(true)
     expect(await reader.json('project.json')).toEqual({ slug: 'acme' })
+  })
+
+  it('replaces an older directory backup rather than layering over it', async () => {
+    const out = join(temp(), 'backup')
+    const held = new Set(scratchDirectories())
+    await write(out, 'dir')
+    // A second, smaller backup to the same place: nothing from the first may survive.
+    const writer = openWriter(out, 'dir')
+    await writer.file('project.json', '{"slug":"acme"}')
+    await writer.finish({ ...manifest, counts: { ...manifest.counts, documents: 0, assets: 0 } })
+    const reader = await openReader(out)
+    expect(await reader.list('envs/')).toEqual([])
+    expect(await reader.list('assets/')).toEqual([])
+    expect((await reader.manifest()).counts.documents).toBe(0)
+    expect(readdirSync(dirname(out))).toEqual(['backup'])
+    // The partial directory is renamed, not removed, so it must stop being tracked.
+    expect(scratchDirectories().filter((d) => !held.has(d))).toEqual([])
   })
 
   it('refuses a path that climbs out of the archive, through either kind', async () => {

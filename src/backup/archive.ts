@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto'
 import { createReadStream, rmSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import { create, extract } from 'tar'
@@ -107,8 +108,8 @@ export function documentPath(env: string, key: string, locale: string): string {
 const scratchDirs = new Set<string>()
 let sweeping = false
 
-async function scratch(what: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), `quillet-${what}-`))
+/** Remembers `dir` so that a run that never reaches `finish` or `close` still removes it. */
+function track(dir: string): string {
   scratchDirs.add(dir)
   if (!sweeping) {
     sweeping = true
@@ -126,6 +127,21 @@ async function scratch(what: string): Promise<string> {
   return dir
 }
 
+async function scratch(what: string): Promise<string> {
+  return track(await mkdtemp(join(tmpdir(), `quillet-${what}-`)))
+}
+
+/**
+ * Where a directory backup is built: beside its target, so the finished tree can be
+ * renamed into place on the same filesystem, and named so that a stray one is
+ * recognisable.
+ */
+async function partial(target: string): Promise<string> {
+  const dir = `${target}.${randomBytes(4).toString('hex')}.partial`
+  await mkdir(dir, { recursive: true })
+  return track(dir)
+}
+
 async function discard(dir: string): Promise<void> {
   scratchDirs.delete(dir)
   await rm(dir, { recursive: true, force: true })
@@ -141,22 +157,23 @@ async function writeInto(root: string, path: string, content: string | Uint8Arra
 }
 
 /**
- * A directory writes files where they land; a `.tgz` stages them in a temporary
- * directory and packs it on `finish`. The pack lists the files it wrote, sorted, so
- * the tar's entry order is the archive's own and not the filesystem's — two backups
- * of an unchanged project differ only in `createdAt` (spec §8.2).
+ * Both kinds are built somewhere else and land on `finish`. A `.tgz` is staged in a
+ * temporary directory and packed; a directory is built beside its target and renamed
+ * over it, because writing in place over an older backup would keep every file the new
+ * one no longer has — a deleted document would come back on restore. The pack lists
+ * the files it wrote, sorted, so the tar's entry order is the archive's own and not the
+ * filesystem's — two backups of an unchanged project differ only in `createdAt`
+ * (spec §8.2).
  */
 export function openWriter(out: string, kind: 'dir' | 'tgz'): ArchiveWriter {
   const target = resolve(out)
   const paths: string[] = []
   let staging: Promise<string> | undefined
   const root = () =>
-    kind === 'dir'
-      ? Promise.resolve(target)
-      : (staging ??= scratch('backup').then(async (dir) => {
-          await mkdir(dirname(target), { recursive: true })
-          return dir
-        }))
+    (staging ??= (async () => {
+      await mkdir(dirname(target), { recursive: true })
+      return kind === 'dir' ? partial(target) : scratch('backup')
+    })())
   const file = async (path: string, content: string | Uint8Array) => {
     paths.push(path)
     await writeInto(await root(), path, content)
@@ -165,17 +182,19 @@ export function openWriter(out: string, kind: 'dir' | 'tgz'): ArchiveWriter {
     file,
     finish: async (manifest) => {
       await file(MANIFEST, JSON.stringify(manifest, null, 2) + '\n')
+      const built = await root()
       if (kind === 'tgz') {
-        const staging = await root()
         try {
-          await create(
-            { gzip: true, cwd: staging, file: target, portable: true },
-            [...paths].sort(),
-          )
+          await create({ gzip: true, cwd: built, file: target, portable: true }, [...paths].sort())
         } finally {
           // The archive is the tar; the staged copy goes, packed or not.
-          await discard(staging)
+          await discard(built)
         }
+      } else {
+        // The old backup goes only once the new one is complete.
+        await rm(target, { recursive: true, force: true })
+        await rename(built, target)
+        scratchDirs.delete(built)
       }
       return target
     },
