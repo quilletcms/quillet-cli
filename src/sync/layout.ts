@@ -72,8 +72,14 @@ export function metaPathFor(contentDir: string, key: string, locale: string): st
   return join(contentDir, ...segments, `${name}.${locale}.meta.json`)
 }
 
-/** The CMS's key grammar, applied to the segments a path gave us. */
-function validKey(segments: string[]): boolean {
+/**
+ * The CMS's key grammar, applied to the segments a path gave us.
+ *
+ * The one copy of `documents/key.util.ts`'s `parseKey` in this tool: `content`,
+ * `publish` and `schemas` check a typed key against it too, so a key the CMS
+ * accepts is a key the CLI sends — the root's `_index` included.
+ */
+export function validKey(segments: string[]): boolean {
   if (segments.length === 0 || segments.length > MAX_KEY_DEPTH) return false
   if (segments.join('/').length > MAX_KEY_LENGTH) return false
   return segments.every((segment, i) => {

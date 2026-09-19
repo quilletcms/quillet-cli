@@ -125,6 +125,9 @@ and singletons at `<contentDir>/_singletons/<name>.<locale>.json`. A `json` file
 and nothing else; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar
 `<key>.<locale>.meta.json` beside it, so a Markdown file stays valid Markdown.
 
+A sync scope names folders, so it never carries the root's own settings; manage that document
+with `content put _index` (and read it with `content get _index`) instead.
+
 **The lock.** `quillet.lock` records the version and content hash of every document the checkout
 manages, written from the server's answer after every `pull` and `push`. Commit it: it is what
 lets `diff` tell "I changed this" from "somebody else did", and a diff of it in a pull request
