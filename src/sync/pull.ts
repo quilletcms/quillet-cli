@@ -190,10 +190,12 @@ export async function pull(
     const localChanged =
       localHash !== null && (entry ? localHash !== entry.hash : localHash !== remoteHash)
     // The sidecar is local work as much as the body is: a title edited while the body
-    // stayed put must not be replaced by the server's. Measured against the lock, as
-    // the body is, or against the server when the lock has nothing to measure by.
+    // stayed put must not be replaced by the server's. Only ever a *change*, by the
+    // same rule as `diff.ts`: with nothing in the lock there is nothing to have changed
+    // from, and calling a first sidecar a change would make every adopted document a
+    // conflict that `status` reads as unchanged.
     const metaChanged =
-      found !== null && !sameMeta(localMeta, entry ? (entry.meta ?? null) : fields)
+      found !== null && entry !== null && !sameMeta(localMeta, entry.meta ?? null)
     if ((localChanged || metaChanged) && !options.force) {
       const remoteChanged = entry
         ? remoteHash !== entry.hash || !sameMeta(fields, entry.meta ?? null)
