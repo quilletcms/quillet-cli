@@ -299,10 +299,12 @@ export interface ImportFakeOptions {
   failed?: string[]
   /** What the schemas now in force make of the restored documents. */
   warnings?: Array<{ env: string; key: string; locale: string; errors: Record<string, string> }>
-  /** A CMS with no import route: 404 without this API's envelope. */
+  /**
+   * A CMS with no import route. Its answer is a 404 in this API's own envelope:
+   * the global filter wraps an unmatched route like everything else, so the
+   * envelope proves nothing and only the status and the route can be read.
+   */
   noRoute?: boolean
-  /** A CMS whose router knows the path but not the method. */
-  methodNotAllowed?: boolean
   /** The environments the target project holds; both of the archive's by default. */
   environments?: string[]
 }
@@ -356,6 +358,9 @@ export function importFake(options: ImportFakeOptions = {}) {
         : ENVIRONMENTS,
     ],
     'POST /api/v1/projects/target/import': ({ headers, body }): Answer => {
+      if (options.noRoute) {
+        return [404, { error: 'not_found', message: 'Cannot POST /api/v1/projects/target/import' }]
+      }
       store.encoding = headers.get('content-encoding')
       if (store.encoding !== 'gzip') {
         return [
@@ -424,8 +429,9 @@ export function importFake(options: ImportFakeOptions = {}) {
       return [204]
     },
     'GET /api/v1/projects/target/import/*': ({ path }): Answer => {
-      if (options.noRoute) return [404, 'Cannot GET this path']
-      if (options.methodNotAllowed) return [405, 'Method Not Allowed']
+      if (options.noRoute) {
+        return [404, { error: 'not_found', message: 'Cannot GET this path' }]
+      }
       const id = path.split('/import/')[1]
       if (id !== store.id || !store.staged) {
         return [404, { error: 'not_found', message: 'No such import.' }]

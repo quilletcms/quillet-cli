@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
-import {
-  abort,
-  commit,
-  hasImportRoute,
-  PROBE_ID,
-  stage,
-  state,
-  uploadNeeded,
-} from '../../src/backup/import.js'
+import { abort, commit, stage, state, uploadNeeded } from '../../src/backup/import.js'
 import { NO_IMPORT_ROUTE, backup } from '../../src/commands/backup.js'
 import { run } from '../../src/main.js'
 import { fakeIo, stderrOf, stdoutOf } from '../helpers/fake-io.js'
@@ -150,23 +142,6 @@ describe('commit and abort', () => {
   })
 })
 
-describe('hasImportRoute', () => {
-  it('is the envelope on a 404, not the status', async () => {
-    expect(await hasImportRoute(apiOver(importFake().fetch), 'target')).toBe(true)
-    expect(await hasImportRoute(apiOver(importFake({ noRoute: true }).fetch), 'target')).toBe(false)
-    expect(
-      await hasImportRoute(apiOver(importFake({ methodNotAllowed: true }).fetch), 'target'),
-    ).toBe(false)
-  })
-
-  it('asks about a well-formed id nothing holds', async () => {
-    const fake = importFake()
-    await hasImportRoute(apiOver(fake.fetch), 'target')
-    expect(fake.calls[0].path).toBe(`/api/v1/projects/target/import/${PROBE_ID}`)
-    expect(PROBE_ID).toMatch(/^[0-9a-f]{24}$/)
-  })
-})
-
 describe('quillet restore, through the import route', () => {
   it('stages, uploads, commits and prints what was written', async () => {
     const archive = await archiveFile()
@@ -236,9 +211,12 @@ describe('quillet restore, through the import route', () => {
 
   it('says so and stops on a CMS with no import route, unless --as-drafts', async () => {
     const archive = await archiveFile()
-    const io = fakeIo({ env: into, fetch: importFake({ noRoute: true }).fetch })
+    const fake = importFake({ noRoute: true })
+    const io = fakeIo({ env: into, fetch: fake.fetch })
     expect(await run(['restore', archive, '--yes'], io, [backup])).toBe(1)
     expect(stderrOf(io)).toContain(NO_IMPORT_ROUTE)
+    // The stage call is the probe: a 404 from it is the answer, and there is no second request.
+    expect(fake.calls.filter((call) => call.path.includes('/import'))).toHaveLength(1)
     // The lossy path never asks about the route at all.
     const { targetFake } = await import('./fixtures.js')
     const lossy = fakeIo({ env: into, fetch: targetFake().fetch })

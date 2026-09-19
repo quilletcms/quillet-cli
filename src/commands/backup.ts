@@ -1,16 +1,16 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { must } from '../api/client.js'
-import { CliError, DecisionError, UsageError } from '../api/errors.js'
+import { ApiError, CliError, DecisionError, UsageError } from '../api/errors.js'
 import { openReader, openWriter, type ArchiveReader } from '../backup/archive.js'
 import { exportProject } from '../backup/export.js'
 import {
   abort,
   commit,
-  hasImportRoute,
   stage,
   uploadNeeded,
   type ImportCommitView,
+  type StagedArchive,
 } from '../backup/import.js'
 import { archiveEnvs, LOSSY, planRestore, restoreAsDrafts } from '../backup/restore.js'
 import type { Context, CommandGroup } from '../main.js'
@@ -30,6 +30,30 @@ export const NO_IMPORT_ROUTE =
   'This Quillet has no import route, so an archive cannot be restored with its version ' +
   'history, asset ids and timestamps. Pass --as-drafts to recreate the newest version of ' +
   'each document instead.'
+
+/**
+ * Stages the archive, and reads a 404 as "this CMS has no import route" (spec §8.3).
+ *
+ * The probe this used to run cannot tell the two apart: the CMS's global filter
+ * answers an unmatched route in the same envelope as everything else —
+ * `{ error: 'not_found', message: 'Cannot POST /api/v1/projects/acme/import' }` —
+ * so a body with an `error` code proved nothing. The stage call itself is the
+ * answer, and it is one request rather than two.
+ */
+async function stageOrSayThereIsNoRoute(
+  ctx: Context,
+  reader: ArchiveReader,
+  env?: string,
+): Promise<StagedArchive> {
+  try {
+    return await stage(ctx.api(), ctx.project(), reader, { env })
+  } catch (error) {
+    // `Cannot POST …` is the router's own sentence; any other 404 at this route is
+    // a CMS that does not have it either, and `--as-drafts` is the way past both.
+    if (error instanceof ApiError && error.status === 404) throw new CliError(NO_IMPORT_ROUTE)
+    throw error
+  }
+}
 
 /** One line per document the schemas now in force refuse (spec §8.3). */
 function sayWarnings(ctx: Context, view: ImportCommitView): void {
@@ -117,10 +141,9 @@ async function throughImport(
   // A named target restores one archive environment into it; without one, every
   // environment in the archive goes into the environment of its own name.
   const target = ctx.config().env
-  if (!(await hasImportRoute(api, project))) throw new CliError(NO_IMPORT_ROUTE)
   if (!target) await assertEnvironments(ctx, reader)
 
-  const { staged, environments } = await stage(api, project, reader, { env: target })
+  const { staged, environments } = await stageOrSayThereIsNoRoute(ctx, reader, target)
   const needed = staged.assets.needed.length
   const outline =
     `${plural(needed, 'asset')} to upload, ${staged.assets.reused.length} already held; ` +
