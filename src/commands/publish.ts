@@ -68,13 +68,17 @@ export const publish: CommandGroup = {
         for (const impact of impacts) {
           for (const blocker of impact.blockers) {
             if (blocker.target !== null && batch.has(blocker.target)) continue
-            const line = `Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`
-            if (blocker.target === null && keys.length > 1) advisory.push(line)
-            else refused.push(line)
+            if (blocker.target === null && keys.length > 1) {
+              // Not "cannot publish": it may well publish, and the sentence must not
+              // read as a failure on a run that then succeeds.
+              advisory.push(`${impact.key}: ${blocker.message} The batch may supply it.`)
+            } else {
+              refused.push(`Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`)
+            }
           }
         }
         if (refused.length) throw new CliError(refused.join('\n'))
-        for (const line of advisory) ctx.out.warn(`${line} — unless this batch supplies it.`)
+        for (const line of advisory) ctx.out.warn(line)
 
         const lines = impactLines(impacts)
         const truncated = impacts.some((impact) => impact.affectsTruncated)
