@@ -24,6 +24,22 @@ const ENV = process.env.QUILLET_SMOKE_ENV ?? 'main'
 
 const enabled = Boolean(URL_ && PROJECT && KEY && RESTORE_ENV)
 
+/**
+ * Whether the credential can create and delete environments.
+ *
+ * A personal token can; a `cli` key cannot, because the management API refuses every
+ * owner-only route to a key by design. It matters here because the import route writes
+ * into an **empty** environment and a soft-deleted document still counts as content: a
+ * shared restore environment is good for exactly one run. With a token the suite makes
+ * its own and throws it away, and can be run as often as you like.
+ */
+const PERSONAL_TOKEN = KEY?.startsWith('qt_') === true
+
+/** What the full restore says when it is handed an environment somebody has used. */
+const NOT_EMPTY =
+  'restore environment is not empty; run with a personal token or point ' +
+  'QUILLET_SMOKE_RESTORE_ENV at an empty one'
+
 // The one line a run without the variables prints, and the only test it runs.
 it.skipIf(enabled)('needs the four QUILLET_SMOKE_ variables to run', () => {
   console.log(
@@ -63,6 +79,12 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
   let locale: string
   let root: string
   let archive: string
+  /** Where the archive is restored: this run's own environment with a personal token. */
+  let restoreEnv: string
+  /** Whether `afterAll` has an environment of its own to delete rather than documents. */
+  let ownsRestoreEnv = false
+  /** Set when a shared restore environment turned out to hold content already. */
+  let notEmpty = false
 
   /** Runs one command in `root` and answers its exit code and both streams. */
   const cli = async (argv: string[], cwd = root) => {
@@ -77,7 +99,19 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
     mdKey = `${scope}intro`
     jsonKey = `${scope}hero`
     root = checkout(ENV)
+    // A directory of this run's own, so two runs — or two branches — never read each
+    // other's archive, and nothing has to be cleaned up between them.
     archive = join(mkdtempSync(join(tmpdir(), 'quillet-smoke-archive-')), 'backup')
+
+    // An environment of this run's own where the credential allows it; otherwise the
+    // one the variable names, which the full restore skips if it is not empty.
+    restoreEnv = RESTORE_ENV as string
+    if (PERSONAL_TOKEN) {
+      restoreEnv = `restore-${suffix}`
+      const made = await cli(['envs', 'create', restoreEnv, '--quiet'])
+      expect(made.code, made.err).toBe(0)
+      ownsRestoreEnv = true
+    }
 
     // The project's default locale is what a document with no `--locale` is written
     // in, and what the on-disk file has to be named after.
@@ -88,18 +122,26 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
 
   afterAll(async () => {
     if (!enabled || !root) return
-    // Both environments, both documents: what this run made, and nothing else.
-    for (const env of [ENV, RESTORE_ENV as string]) {
+    // An environment this run made goes whole; a shared one keeps everything but the
+    // two documents this run put in it.
+    if (ownsRestoreEnv) {
+      await cli(['envs', 'delete', restoreEnv, '--yes', '--quiet'])
+    } else {
       for (const key of [mdKey, jsonKey]) {
-        await cli(['content', 'delete', key, '--env', env, '--yes', '--quiet'])
+        await cli(['content', 'delete', key, '--env', restoreEnv, '--yes', '--quiet'])
       }
+    }
+    for (const key of [mdKey, jsonKey]) {
+      await cli(['content', 'delete', key, '--env', ENV, '--yes', '--quiet'])
     }
   }, 60_000)
 
   it('says who the credential is', async () => {
     const { code, out, err } = await cli(['whoami', '--json'])
     expect(code, err).toBe(0)
-    expect(JSON.parse(out)).toHaveProperty('id')
+    const me = JSON.parse(out) as { kind: 'user' | 'key'; id?: string; keyId?: string }
+    expect(['user', 'key']).toContain(me.kind)
+    expect(me.kind === 'key' ? me.keyId : me.id).toMatch(/./)
   })
 
   it('sets the repository up and pulls an empty scope', async () => {
@@ -186,7 +228,7 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
       archive,
       '--as-drafts',
       '--env',
-      RESTORE_ENV as string,
+      restoreEnv,
       '--dry-run',
     ])
     expect(code, err).toBe(0)
@@ -195,9 +237,10 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
     )
   })
 
-  it('restores whole into the other environment, history, hashes and asset ids intact', async () => {
-    // A backup of this environment alone. An archive of every environment carries the
-    // target as it is now — empty — and `--env` would then restore that into itself.
+  it('restores whole into the other environment, history, hashes and asset ids intact', async (ctx) => {
+    // A backup of this environment alone, in a directory of this run's own. An archive
+    // of every environment carries the target as it is now — empty — and `--env` would
+    // then restore that into itself.
     const one = join(mkdtempSync(join(tmpdir(), 'quillet-smoke-one-')), 'backup')
     const taken = await cli(['backup', '--dir', '--envs', ENV, '--out', one, '--quiet'])
     expect(taken.code, taken.err).toBe(0)
@@ -205,13 +248,19 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
     const before = await cli(['assets', 'list', '--json'])
     expect(before.code, before.err).toBe(0)
 
-    const restored = await cli(['restore', one, '--env', RESTORE_ENV as string, '--yes', '--json'])
+    const restored = await cli(['restore', one, '--env', restoreEnv, '--yes', '--json'])
+    // A restore environment somebody has already used is a refusal rather than a
+    // failure: the route writes into an empty one, and only a token can make one here.
+    if (restored.code === 3 && restored.err.includes('not_empty')) {
+      notEmpty = true
+      ctx.skip(NOT_EMPTY)
+    }
     expect(restored.code, restored.err).toBe(0)
     const answer = JSON.parse(restored.out) as {
       committed: string[]
       counts: { documents: number; versions: number }
     }
-    expect(answer.committed).toEqual([RESTORE_ENV])
+    expect(answer.committed).toEqual([restoreEnv])
     expect(answer.counts.documents).toBeGreaterThanOrEqual(2)
 
     // Version numbers and content hashes are the same on both sides, which is the
@@ -225,7 +274,7 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
       ])
     }
     for (const key of [mdKey, jsonKey]) {
-      expect(await history(key, RESTORE_ENV as string)).toEqual(await history(key, ENV))
+      expect(await history(key, restoreEnv)).toEqual(await history(key, ENV))
     }
 
     // Asset ids are restored as they were: a restore into the project the archive came
@@ -237,8 +286,9 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
     expect(ids(after.out)).toEqual(ids(before.out))
   }, 120_000)
 
-  it('a fresh checkout of the other environment reads clean', async () => {
-    const other = checkout(RESTORE_ENV as string)
+  it('a fresh checkout of the other environment reads clean', async (ctx) => {
+    ctx.skip(notEmpty, NOT_EMPTY)
+    const other = checkout(restoreEnv)
     const started = await cli(['init', '--scope', scope, '--yes'], other)
     expect(started.code, started.err).toBe(0)
     const clean = await cli(['diff'], other)
