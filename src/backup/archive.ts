@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { createReadStream, rmSync } from 'node:fs'
 import {
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -220,19 +221,42 @@ async function looksGzipped(path: string): Promise<boolean> {
   return head.length === 2 && head[0] === GZIP[0] && head[1] === GZIP[1]
 }
 
-async function walk(root: string, at = ''): Promise<string[]> {
+/** Whether this file answers to another name too: a hard link somebody else also holds. */
+async function shared(file: string): Promise<boolean> {
+  const found = await lstat(file).catch(() => null)
+  return found !== null && found.isFile() && found.nlink > 1
+}
+
+/**
+ * Every file in the tree, as archive paths.
+ *
+ * `ownFilesOnly` drops hard-linked files as well as symbolic ones, so that a
+ * directory archive's listing offers exactly what `read` will hand over. An unpacked
+ * `.tgz` keeps them: node-tar confined every link it wrote, and this process wrote
+ * that tree itself.
+ */
+async function walk(root: string, at = '', ownFilesOnly = false): Promise<string[]> {
   const entries = await readdir(join(root, at), { withFileTypes: true }).catch(() => [])
   const found: string[] = []
   for (const entry of entries) {
     const path = at ? posix.join(at, entry.name) : entry.name
-    if (entry.isDirectory()) found.push(...(await walk(root, path)))
-    else if (entry.isFile()) found.push(path)
-    // A link is neither: it is not part of the archive, whatever it points at.
+    if (entry.isDirectory()) {
+      found.push(...(await walk(root, path, ownFilesOnly)))
+      continue
+    }
+    // A symbolic link is neither file nor directory here: it is not part of the
+    // archive, whatever it points at.
+    if (!entry.isFile()) continue
+    if (ownFilesOnly && (await shared(join(root, path)))) continue
+    found.push(path)
   }
   return found
 }
 
 function readerOver(root: string, source: string, unpackedInto?: string): ArchiveReader {
+  // The root resolves to the same place on every read: once per reader, not per file.
+  let resolved: Promise<string> | undefined
+  const realRoot = () => (resolved ??= realpath(root))
   const read = async (path: string) => {
     // Outside the catch: a path that climbs out of the archive is a refusal of its
     // own, not "the archive holds no such file".
@@ -242,11 +266,19 @@ function readerOver(root: string, source: string, unpackedInto?: string): Archiv
     // wrote can hold `assets/<id>` as a link to any file on this machine, and a
     // restore would read it and upload it. Both sides through `realpath`, because
     // the root itself may sit under a link (`/var` on macOS).
-    const base = await realpath(root)
+    const base = await realRoot()
     const real = await realpath(file).catch(() => null)
     if (real === null) throw new CliError(`${source} holds no ${path}`)
     if (real !== base && !real.startsWith(base + sep)) {
       throw new CliError(`${source} was asked for ${JSON.stringify(path)}, which points outside it`)
+    }
+    // A hard link has no target to resolve: it *is* the file, at a path inside the
+    // archive, and only the link count says the bytes answer to another name as well.
+    // Only a directory archive can carry one somebody else made.
+    if (!unpackedInto && (await shared(real))) {
+      throw new CliError(
+        `${source} holds ${JSON.stringify(path)} as a hard link; a directory backup is read only through files that are its own`,
+      )
     }
     try {
       return await readFile(real)
@@ -267,7 +299,9 @@ function readerOver(root: string, source: string, unpackedInto?: string): Archiv
     manifest: () => json<Manifest>(MANIFEST),
     bytes: async (path) => new Uint8Array(await read(path)),
     list: async (prefix) =>
-      (await walk(root)).filter((path) => path.startsWith(prefix)).sort((a, b) => (a < b ? -1 : 1)),
+      (await walk(root, '', !unpackedInto))
+        .filter((path) => path.startsWith(prefix))
+        .sort((a, b) => (a < b ? -1 : 1)),
     close: async () => {
       if (unpackedInto) await discard(unpackedInto)
     },
