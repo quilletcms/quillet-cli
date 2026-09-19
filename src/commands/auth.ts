@@ -1,7 +1,35 @@
 import { createApi, must } from '../api/client.js'
 import { UsageError } from '../api/errors.js'
+import type { components } from '../api/schema.js'
 import { readStore, writeStore } from '../credentials.js'
 import type { CommandGroup } from '../main.js'
+
+type MeView = components['schemas']['MeView']
+
+/**
+ * Whoever the credential belongs to, without naming the CMS.
+ *
+ * `auth/me` answers a union: a person, with how they signed in, or a `cli` key,
+ * with what it may reach (spec §4). A key has no person's name and no email, so
+ * it is described by what it can do instead — the question someone typing
+ * `whoami` against a key is actually asking.
+ */
+export function subjectOf(me: MeView): string {
+  if (me.kind === 'key') {
+    const scopes = me.scopes.length > 0 ? me.scopes.join(', ') : 'none'
+    return (
+      `cli key ${me.keyId} "${me.name}" on project ${me.project}, ` +
+      `env ${me.env ?? 'all'}, scopes ${scopes}`
+    )
+  }
+  return `${me.name} (${me.email})`
+}
+
+/** The line `whoami` prints: the subject, the CMS, and how a person got there. */
+export function describeMe(me: MeView, apiUrl: string): string {
+  const where = `${subjectOf(me)} at ${apiUrl}`
+  return me.kind === 'key' ? where : `${where} (via ${me.via})`
+}
 
 /** Signing in, out, and asking whose credential is in force (spec §4). */
 export const auth: CommandGroup = {
@@ -36,7 +64,7 @@ export const auth: CommandGroup = {
         const store = readStore(ctx.io)
         store[apiUrl] = { keyId, secret, savedAt: ctx.io.now().toISOString() }
         writeStore(ctx.io, store)
-        ctx.out.done(`Signed in to ${apiUrl} as ${me.name} (${me.email}).`, {
+        ctx.out.done(`Signed in to ${apiUrl} as ${subjectOf(me)}.`, {
           apiUrl,
           keyId,
           user: me,
@@ -59,7 +87,7 @@ export const auth: CommandGroup = {
       .description('who the credential in force is')
       .action(async () => {
         const me = must(await ctx.api().GET('/api/v1/auth/me'))
-        ctx.out.done(`${me.name} (${me.email}) at ${ctx.apiUrl()}`, me)
+        ctx.out.done(describeMe(me, ctx.apiUrl()), me)
       })
   },
 }

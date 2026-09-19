@@ -4,6 +4,86 @@
  */
 
 export interface paths {
+    "/api/v1/auth/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start signing in with GitHub
+         * @description Sets a short-lived state cookie and redirects the browser to GitHub. `redirect` is the dashboard path to land on afterwards; anything that is not a same-site path becomes `/`. 404 while `AUTH_GITHUB=off`.
+         */
+        get: operations["auth.github"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/github/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish signing in with GitHub
+         * @description Where GitHub sends the browser back. Checks the state, exchanges the code, reads the verified email and the organisation memberships, and either sets the session cookie and redirects to the requested path, or redirects to `/login?error=<code>&provider=github`. The codes are `oauth_state`, `oauth_denied`, `oauth_no_email`, `oauth_not_member` and `oauth_failed`.
+         */
+        get: operations["auth.githubCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start signing in with Google
+         * @description Sets a short-lived state cookie and redirects the browser to Google. `redirect` is the dashboard path to land on afterwards; anything that is not a same-site path becomes `/`. 404 while `AUTH_GOOGLE=off`.
+         */
+        get: operations["auth.google"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish signing in with Google
+         * @description Where Google sends the browser back. Checks the state, exchanges the code, reads the verified email and the Workspace domain, and either sets the session cookie and redirects to the requested path, or redirects to `/login?error=<code>&provider=google`. The codes are `oauth_state`, `oauth_denied`, `oauth_no_email`, `oauth_not_member` and `oauth_failed`.
+         */
+        get: operations["auth.googleCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -35,7 +115,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Destroys the session server-side and expires the cookie.
+         * @description Destroys the session server-side and expires the cookie. A caller holding a personal access token or an API key has no session to end: it answers 204 and does nothing, because a credential that outlives this call is the honest answer and revoking one is a different route.
          */
         post: operations["auth.logout"];
         delete?: never;
@@ -52,10 +132,30 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The signed-in person
-         * @description Who the session cookie belongs to. Also refreshes the session’s idle timer.
+         * Who this credential is
+         * @description Answers for whichever credential was sent, and `kind` says which. A person — the dashboard’s session cookie (`via: "session"`, whose idle timer this also refreshes) or a personal access token (`via: "token"`) — or a `cli` API key, named with the project and environment it may reach. A `delivery` key is refused, as it is everywhere on the management API.
          */
         get: operations["auth.me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The ways in
+         * @description Whether the password sign-up form is open and which providers are configured. Public and cheap: it is what the sign-in page draws itself from.
+         */
+        get: operations["auth.options"];
         put?: never;
         post?: never;
         delete?: never;
@@ -75,10 +175,54 @@ export interface paths {
         put?: never;
         /**
          * Create an account
-         * @description Rate limited per address. Registering does not sign you in: call `login` next.
+         * @description Rate limited per address. Registering does not sign you in: call `login` next. Answers 403 while `AUTH_REGISTRATION=closed`.
          */
         post: operations["auth.register"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your personal access tokens
+         * @description Your own tokens, newest first, revoked ones included — a revoked token is the evidence of what a leaked credential could have touched. Session only: a token cannot manage tokens.
+         */
+        get: operations["auth.tokens"];
+        put?: never;
+        /**
+         * Mint a personal access token
+         * @description Session only, and the only response that ever carries the secret. The token authenticates as you, over HTTP basic as `tokenId:secret`, with every right you have in every project — for as long as it lives, which is why an expiry is worth choosing. It cannot mint further tokens.
+         */
+        post: operations["auth.createToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a personal access token
+         * @description Session only, and idempotent: revoking an already-revoked token succeeds. The row stays, so the token remains in the list with a `revokedAt`. Somebody else’s token is a 404, exactly as an id that never existed is.
+         */
+        delete: operations["auth.revokeToken"];
         options?: never;
         head?: never;
         patch?: never;
@@ -622,6 +766,90 @@ export interface paths {
         patch: operations["folders.patch"];
         trace?: never;
     };
+    "/api/v1/projects/{project}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage an archive
+         * @description The archive of `quillet backup` minus its asset bytes: `manifest.json`, `environments.json`, `folders.json`, `assets/index.json`, and the archived documents of each target environment keyed by that environment’s key. Nothing is written into the project — the answer says which asset bytes to upload next, and the commit is a separate call. Everything is checked here, so that the commit has nothing left to discover: the format must be 1; every named environment must exist and hold no documents at all, deleted ones included (409 `not_empty`); every key must be a legal key and every locale one of the project’s (422 on `locales`, naming the missing ones); every version history must run consecutively upwards with each `contentHash` recomputed and matching; a `published` pointer must name a version the archive carries; every asset id must be an asset id, and an id this project already holds with different bytes — or bytes it already holds under another id — is 409 `asset_conflict`; the bytes still to arrive must fit the project’s quota (409 `quota_exceeded`); and every `{"$asset": …}` and `{"$ref": …}` in every version of every body must resolve, the first against the archive or the project, the second against the same environment’s archive. A staged import lives one hour, and its body limit is `IMPORT_MAX_BYTES` — 256MB by default — rather than `JSON_BODY_LIMIT`; `Content-Encoding: gzip` is decoded before it is measured.
+         */
+        post: operations["import.stage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/import/{importId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a staged import
+         * @description What has arrived and what has not: the asset ids still missing are what a resumed upload sends, and `committed` names the environments already written. A committed or aborted import is deleted with its staged rows, so a 404 here after a successful commit is the ordinary answer rather than a problem.
+         */
+        get: operations["import.get"];
+        put?: never;
+        post?: never;
+        /**
+         * Abort a staged import
+         * @description Deletes the staged rows and every byte this import put in the store. A file the project was already holding is never touched — those bytes belong to a row that exists and that this import did not write. An import nobody aborts is swept within the hour, which does the same thing.
+         */
+        delete: operations["import.abort"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/import/{importId}/assets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upload one archived file’s bytes
+         * @description The raw bytes of `assets/<id>`, with a `Content-Length` — no multipart envelope, because the archive’s index already says what this file is. The bytes are hashed as they stream and refused unless they match the archive’s `sha256`; the type is sniffed and must be on the allow-list and be the type the archive recorded. Over `ASSET_MAX_BYTES` is 413, and no `Content-Length` is 422 — a chunked body is the one shape this route cannot bound before reading it. Idempotent: re-sending a file that has already arrived, or one this project was already holding, is a 200 that stores nothing. Image dimensions are not re-probed and EXIF is not stripped a second time — the archived `width`, `height` and `animated` are restored as they were, and a second strip pass would change the very bytes the `sha256` is checked against.
+         */
+        put: operations["import.bytes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/import/{importId}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write a staged archive into the project
+         * @description One transaction per environment, in the `sync/bulk` shape: the asset rows (with the ids, the folders and the timestamps the archive gave them), then the `_schemas/` documents, then every other document with every version, every message, every author and every timestamp the archive carried — and the publish pointer at whichever version was live, which is the whole reason this route exists. `environments` narrows it; absent, every staged environment not yet written is committed. Bodies are **not** re-validated against the schemas: a restore puts back what was valid when it was written. What the schemas now in force refuse is reported under `warnings`, worded exactly as the validate action words it. Refused with 409 `assets_missing` while any needed byte has not arrived. If one environment’s transaction fails the others still commit: the answer is 207, `failed` names it, and the import stays staged so that environment alone can be retried. A commit that leaves nothing staged deletes the import.
+         */
+        post: operations["import.commit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/keys": {
         parameters: {
             query?: never;
@@ -719,7 +947,7 @@ export interface paths {
         };
         /**
          * Read a file’s bytes
-         * @description Public and immutable for a `public` file: an `<img>` sends no key, and the id is the only thing between the bytes and a reader who does not know it. A `private` file additionally requires the `exp` and `sig` this API mints; without them, or with them tampered or expired, the answer is the same 404 an unknown id gets. `?w=` and `?f=` ask for a scaled, re-encoded copy of a raster image; both are ignored on an SVG, an animated GIF or a non-image. `HEAD` answers the same headers.
+         * @description Public and immutable for a `public` file: an `<img>` sends no key, and the id is the only thing between the bytes and a reader who does not know it. A `private` file additionally requires the `exp` and `sig` this API mints; without them, or with them tampered or expired, the answer is the same 404 an unknown id gets. A `delivery` key of the project holding `assets:private`, sent as HTTP basic auth, opens a private file as a token does; the answer is `private, max-age=300`. `?w=` and `?f=` ask for a scaled, re-encoded copy of a raster image; both are ignored on an SVG, an animated GIF or a non-image. `HEAD` answers the same headers.
          */
         get: operations["delivery.asset"];
         put?: never;
@@ -819,6 +1047,16 @@ export interface components {
             error: string;
             message: string;
         };
+        /** @description The project cannot take some of the archive’s assets under the ids the archive gives them: it already holds that id with different bytes — every pointer in the archive would then resolve to the wrong file — or it already holds those bytes under a different id, which the dedup index would refuse mid-commit, or another project on this instance holds that id, because an asset id is the primary key of the whole collection. Nothing was staged; the reason is given per id. */
+        AssetConflict: {
+            /** @enum {string} */
+            error: "asset_conflict";
+            message: string;
+            assets: {
+                id: string;
+                reason: string;
+            }[];
+        };
         /** @description The file is still named by live content, so it was not deleted. Not the document `InUse` body: an asset is shared by every environment of a project, so each referrer says which environment it is in. `usedBy` names the first 50, sorted by environment, key and locale; the references route lists them in full, with the path of each. */
         AssetInUse: {
             /** @enum {string} */
@@ -884,6 +1122,20 @@ export interface components {
              * @example 2026-01-31T12:00:00.000Z
              */
             updatedAt: string;
+        };
+        /** @description A commit was asked for while some of the import’s asset bytes had not arrived. Nothing was written. `assets` names the ids still to upload, exactly as `GET …/import/{importId}` does. */
+        AssetsMissing: {
+            /** @enum {string} */
+            error: "assets_missing";
+            message: string;
+            assets: string[];
+        };
+        /** @description Which ways in are open: whether the password sign-up form is, and which providers are configured. The dashboard reads it to draw the sign-in page. */
+        AuthOptionsView: {
+            /** @enum {string} */
+            registration: "open" | "closed";
+            github: boolean;
+            google: boolean;
         };
         /** @description A push named a base for some documents and the server has moved past it. Nothing was applied. `conflicts` lists each one with the head it has now; pull, resolve, and push again. */
         BaseMismatch: {
@@ -1070,6 +1322,65 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @description What the commit wrote, environment by environment. A 207 means at least one environment was rolled back and is named under `failed`; the rest committed and the import is still there to retry with. */
+        ImportCommitView: {
+            committed: string[];
+            counts: {
+                documents: number;
+                versions: number;
+                assets: number;
+                published: number;
+            };
+            warnings: components["schemas"]["ImportWarning"][];
+            failed?: components["schemas"]["ImportFailure"][];
+        };
+        /** @description An environment whose transaction was rolled back. The others still committed, and the import stays staged so this one can be retried on its own. */
+        ImportFailure: {
+            env: string;
+            error: string;
+        };
+        /** @description A staged archive: the metadata is stored and validated, and nothing has been written into the project yet. Upload the bytes of every `needed` asset, then commit. */
+        ImportStagedView: {
+            id: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            expiresAt: string;
+            assets: {
+                needed: string[];
+                reused: string[];
+            };
+            environments: string[];
+        };
+        /** @description Where a staged import has got to: which environments are written, which asset bytes have arrived, and which are still missing. The answer a resumed upload reads to decide what to send. */
+        ImportStateView: {
+            id: string;
+            /** @enum {string} */
+            state: "staging" | "committing" | "done" | "aborted";
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            expiresAt: string;
+            environments: string[];
+            committed: string[];
+            assets: {
+                needed: string[];
+                reused: string[];
+                received: string[];
+                missing: string[];
+            };
+        };
+        /** @description One restored document whose newest body does not satisfy the schema now in force for it. The import is not refused over it: a restore puts back what was valid when it was written, and a schema that has moved on since is something for a person to decide about. */
+        ImportWarning: {
+            env: string;
+            key: string;
+            locale: string;
+            errors: {
+                [key: string]: string;
+            };
+        };
         /** @description The document is still referenced by live content, so it was not deleted and a batch containing the deletion applied nothing. `usedBy` names the first 50 referrers; the references route lists them in full, with the path of each. A component is refused with the same code and its own sentence, `This component is in use.`, while a live json document is bound to it — by its own `schema`, by the default locale’s row for its key, by a folder’s `defaultSchema`, or by being its singleton — or another component embeds or references it. Documents and components being deleted in the same batch do not count. A folder’s `_index` is refused with the same code and its own sentence, `This folder binds documents to a component.`, while its `defaultSchema` is what binds live documents under it — and so is a *save* of that `_index` that leaves the `defaultSchema` out, which takes the same binding away through the same reader: no operation may leave a document whose stored body was written under a binding without that binding. */
         InUse: {
             /** @enum {string} */
@@ -1101,6 +1412,16 @@ export interface components {
             /** @enum {string} */
             error: "internal";
             message: string;
+        };
+        /** @description An API key, as the credential holding it sees itself. */
+        KeyMeView: {
+            /** @enum {string} */
+            kind: "key";
+            keyId: string;
+            name: string;
+            project: string;
+            env: string | null;
+            scopes: ("content:read" | "content:write" | "content:publish" | "assets:private")[];
         };
         /** @description An API key, without its secret. */
         KeyView: {
@@ -1160,6 +1481,8 @@ export interface components {
             /** @enum {string} */
             direction: "ltr" | "rtl";
         };
+        /** @description Whoever the credential belongs to: a person (`kind: "user"`), with how they signed in, or a `cli` API key (`kind: "key"`), with what it may reach. */
+        MeView: components["schemas"]["PersonMeView"] | components["schemas"]["KeyMeView"];
         /** @description One member of a project, and the role they hold in it. */
         MemberView: {
             userId: string;
@@ -1200,11 +1523,84 @@ export interface components {
             revokedAt: string | null;
             secret: string;
         };
+        /** @description A freshly minted personal access token. The `secret` appears in this response and nowhere else, ever — store it now or mint another token. */
+        MintedPersonalTokenView: {
+            id: string;
+            tokenId: string;
+            name: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            expiresAt: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            lastUsedAt: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            revokedAt: string | null;
+            secret: string;
+        };
+        /** @description An import names a target environment that already holds documents — deleted ones included, because a deleted row still owns its key. Nothing was staged. A restore reproduces a state; merging one into live content is what promotion is for. Create a fresh environment and import into that. */
+        NotEmpty: {
+            /** @enum {string} */
+            error: "not_empty";
+            message: string;
+            environments: {
+                env: string;
+                documents: number;
+            }[];
+        };
         /** @description The request body is bigger than `JSON_BODY_LIMIT`, or `ASSET_MAX_BYTES` on an upload. Mechanically actionable, which is why it has an envelope of its own: a client that reads this splits its batch and pushes again. */
         PayloadTooLarge: {
             /** @enum {string} */
             error: "payload_too_large";
             message: string;
+        };
+        /** @description A signed-in person, and which credential they arrived with. */
+        PersonMeView: {
+            id: string;
+            email: string;
+            name: string;
+            /** @enum {string} */
+            kind: "user";
+            /** @enum {string} */
+            via: "session" | "token";
+        };
+        /** @description A personal access token, without its secret. */
+        PersonalTokenView: {
+            id: string;
+            tokenId: string;
+            name: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            expiresAt: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            lastUsedAt: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            revokedAt: string | null;
         };
         /** @description The configured caps a client should check before it sends: today the largest single upload, in bytes. */
         ProjectLimits: {
@@ -1515,6 +1911,246 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "auth.github": {
+        parameters: {
+            query?: {
+                redirect?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Off to GitHub. */
+            302: {
+                headers: {
+                    /** @description Where the browser is sent next. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "auth.githubCallback": {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in, or turned away — the `Location` says which. */
+            302: {
+                headers: {
+                    /** @description Where the browser is sent next. */
+                    Location?: string;
+                    /** @description The session cookie: `HttpOnly`, `SameSite=Lax`, and `Secure` when the API is reached over https. A browser stores it without help; anything else should use an API key instead of replaying this. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "auth.google": {
+        parameters: {
+            query?: {
+                redirect?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Off to Google. */
+            302: {
+                headers: {
+                    /** @description Where the browser is sent next. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "auth.googleCallback": {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in, or turned away — the `Location` says which. */
+            302: {
+                headers: {
+                    /** @description Where the browser is sent next. */
+                    Location?: string;
+                    /** @description The session cookie: `HttpOnly`, `SameSite=Lax`, and `Secure` when the API is reached over https. A browser stores it without help; anything else should use an API key instead of replaying this. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
     "auth.login": {
         parameters: {
             query?: never;
@@ -1636,13 +2272,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The person the session belongs to. */
+            /** @description The person or the key the credential belongs to. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserView"];
+                    "application/json": components["schemas"]["MeView"];
                 };
             };
             /** @description No credential was sent, or the one that was is not recognised. */
@@ -1652,6 +2288,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "auth.options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the sign-in page may offer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthOptionsView"];
                 };
             };
             /** @description Something went wrong on our side. */
@@ -1692,6 +2366,15 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description The request was understood and refused, field by field. */
             422: {
                 headers: {
@@ -1726,6 +2409,174 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "auth.tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every token you have minted, without secrets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalTokenView"][];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "auth.createToken": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    /** @enum {string|null} */
+                    expiresIn?: "30d" | "90d" | "365d" | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The new token, with its secret. Store it now — it is never shown again. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MintedPersonalTokenView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "auth.revokeToken": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token’s id, as `GET /auth/tokens` reports it — never its `tokenId`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token no longer authenticates anything. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
                 };
             };
         };
@@ -4501,6 +5352,499 @@ export interface operations {
             };
         };
     };
+    "import.stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug, as it was created — never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    manifest: {
+                        format: number;
+                        cli?: string;
+                        project?: string;
+                        /** Format: date-time */
+                        createdAt?: string;
+                    };
+                    /** @default [] */
+                    environments?: {
+                        key: string;
+                    }[];
+                    /** @default [] */
+                    folders?: {
+                        id: string;
+                        name: string;
+                        /** @default null */
+                        parentId?: string | null;
+                    }[];
+                    /** @default [] */
+                    assets?: {
+                        id: string;
+                        name: string;
+                        filename?: string | null;
+                        mime: string;
+                        size: number;
+                        sha256: string;
+                        /** @default null */
+                        width?: number | null;
+                        /** @default null */
+                        height?: number | null;
+                        /** @default false */
+                        animated?: boolean;
+                        /** @default null */
+                        alt?: string | null;
+                        /** @enum {string} */
+                        visibility: "public" | "private";
+                        /** @default null */
+                        folderId?: string | null;
+                        createdBy: string;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt?: string;
+                    }[];
+                    documents: {
+                        [key: string]: {
+                            document: {
+                                key: string;
+                                locale: string;
+                                /** @enum {string} */
+                                type: "json" | "md" | "text";
+                                /** @default null */
+                                title?: string | null;
+                                /** @default 0 */
+                                order?: number;
+                                /** @default [] */
+                                tags?: string[];
+                                /** @default null */
+                                searchable?: boolean | null;
+                                /** @enum {string} */
+                                searchableSource?: "document" | "folder";
+                                /** @default null */
+                                schema?: string | null;
+                                createdBy: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            };
+                            /** @default null */
+                            published?: number | null;
+                            versions: {
+                                number: number;
+                                contentHash: string;
+                                /** @default null */
+                                message?: string | null;
+                                createdBy: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /**
+                                 * Format: date-time
+                                 * @default null
+                                 */
+                                publishedAt?: string | null;
+                                /**
+                                 * Format: date-time
+                                 * @default null
+                                 */
+                                unpublishedAt?: string | null;
+                                body?: unknown;
+                                content?: unknown;
+                            }[];
+                        }[];
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The staged import, and which asset bytes it still needs. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStagedView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description A target environment already holds documents (`not_empty`), the project cannot take an archived asset under its archived id (`asset_conflict`), or the archive does not fit the project’s quota (`quota_exceeded`); the body says which. Nothing was staged either way. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotEmpty"] | components["schemas"]["AssetConflict"] | components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description The body is larger than the server accepts. The limit is `JSON_BODY_LIMIT`, 10MB by default, or `ASSET_MAX_BYTES` on an upload; split the request — or shrink the file — and send it again. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayloadTooLarge"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "import.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staged import’s id, as `POST …/import` answered it. */
+                importId: string;
+                /** @description The project’s slug, as it was created — never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the import has got to. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStateView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "import.abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staged import’s id, as `POST …/import` answered it. */
+                importId: string;
+                /** @description The project’s slug, as it was created — never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The staged import and its bytes are gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "import.bytes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staged import’s id, as `POST …/import` answered it. */
+                importId: string;
+                /** @description The asset id: 26 lowercase base32 characters. */
+                id: string;
+                /** @description The project’s slug, as it was created — never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The import, with this asset marked received. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStateView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The body is larger than the server accepts. The limit is `JSON_BODY_LIMIT`, 10MB by default, or `ASSET_MAX_BYTES` on an upload; split the request — or shrink the file — and send it again. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayloadTooLarge"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The asset store cannot be reached, or the image transform queue is full. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageUnavailable"];
+                };
+            };
+        };
+    };
+    "import.commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staged import’s id, as `POST …/import` answered it. */
+                importId: string;
+                /** @description The project’s slug, as it was created — never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    environments?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description What was written, and what the schemas now in force make of it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportCommitView"];
+                };
+            };
+            /** @description Some environments committed and at least one did not; `failed` names each with its reason, and the import is still there to retry with. */
+            207: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportCommitView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The commit cannot run yet: some asset bytes have not arrived (`assets_missing`), or another commit of this import is still in flight (`conflict`). Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetsMissing"] | components["schemas"]["Conflict"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
     "keys.list": {
         parameters: {
             query?: never;
@@ -4935,7 +6279,7 @@ export interface operations {
                 headers: {
                     /** @description Strong: the sha256 of the bytes served, with a `-w{width}-{format}` suffix on a variant. */
                     ETag?: string;
-                    /** @description `public, max-age=31536000, immutable` on a public asset: the bytes at this URL never change. `private, max-age=<seconds left on the token>` on a private one: the URL itself expires, so a shared cache must not hold it. */
+                    /** @description `public, max-age=31536000, immutable` on a public asset: the bytes at this URL never change. On a private one, `private, max-age=<seconds left on the token>`, or `private, max-age=300` when a key opened it — either way a shared cache must not hold it. */
                     "Cache-Control"?: string;
                     /** @description `inline` for images, PDFs, video and audio; `attachment` for everything else. Carries the asset’s name. */
                     "Content-Disposition"?: string;
@@ -4954,7 +6298,7 @@ export interface operations {
                 headers: {
                     /** @description Strong: the sha256 of the bytes served, with a `-w{width}-{format}` suffix on a variant. */
                     ETag?: string;
-                    /** @description `public, max-age=31536000, immutable` on a public asset: the bytes at this URL never change. `private, max-age=<seconds left on the token>` on a private one: the URL itself expires, so a shared cache must not hold it. */
+                    /** @description `public, max-age=31536000, immutable` on a public asset: the bytes at this URL never change. On a private one, `private, max-age=<seconds left on the token>`, or `private, max-age=300` when a key opened it — either way a shared cache must not hold it. */
                     "Cache-Control"?: string;
                     /** @description `inline` for images, PDFs, video and audio; `attachment` for everything else. Carries the asset’s name. */
                     "Content-Disposition"?: string;
@@ -4975,7 +6319,7 @@ export interface operations {
                 headers: {
                     /** @description Strong: the sha256 of the bytes served, with a `-w{width}-{format}` suffix on a variant. */
                     ETag?: string;
-                    /** @description `public, max-age=31536000, immutable` on a public asset: the bytes at this URL never change. `private, max-age=<seconds left on the token>` on a private one: the URL itself expires, so a shared cache must not hold it. */
+                    /** @description `public, max-age=31536000, immutable` on a public asset: the bytes at this URL never change. On a private one, `private, max-age=<seconds left on the token>`, or `private, max-age=300` when a key opened it — either way a shared cache must not hold it. */
                     "Cache-Control"?: string;
                     /** @description `inline` for images, PDFs, video and audio; `attachment` for everything else. Carries the asset’s name. */
                     "Content-Disposition"?: string;
