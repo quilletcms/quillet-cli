@@ -19,6 +19,7 @@ import {
   ASSETS,
   ASSET_BYTES,
   COMPONENT,
+  EMPTY_INDEX,
   ENVIRONMENTS,
   FOLDERS,
   INDEX,
@@ -128,6 +129,16 @@ describe('exportProject', () => {
     const root = await reader.json<ArchivedDocument>(documentPath('main', ROOT_INDEX, 'de-DE'))
     expect(root.document.key).toBe(ROOT_INDEX)
     expect(root.versions).toHaveLength(2)
+    // 2 environments x 4 keys x 2 locales, 2 versions each.
+    expect(manifest.counts).toMatchObject({ documents: 16, versions: 32 })
+  })
+
+  it('archives a folder that holds nothing but its `_index`, which only the listing can name', async () => {
+    const { manifest, reader } = await walk(backupFake({ emptyFolderIndex: true }))
+    expect(await reader.list('envs/main/documents/empty/')).toEqual([
+      documentPath('main', EMPTY_INDEX, 'de-DE'),
+      documentPath('main', EMPTY_INDEX, 'en-US'),
+    ])
     // 2 environments x 4 keys x 2 locales, 2 versions each.
     expect(manifest.counts).toMatchObject({ documents: 16, versions: 32 })
   })
