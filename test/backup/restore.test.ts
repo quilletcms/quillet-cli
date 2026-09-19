@@ -1,14 +1,24 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
+import { openReader, openWriter, type AssetView } from '../../src/backup/archive.js'
+import { exportProject } from '../../src/backup/export.js'
 import { planRestore, restoreAsDrafts, rewriteAssetPointers } from '../../src/backup/restore.js'
 import { fakeIo } from '../helpers/fake-io.js'
 import {
+  AS1,
+  AS2,
   ASSETS,
   ASSET_BYTES,
   COMPONENT,
+  HELD_1,
   INDEX,
   LISTED,
+  NEW_AS2,
   backupArchive,
+  backupFake,
   bodyOf,
   targetFake,
 } from './fixtures.js'
@@ -26,28 +36,28 @@ const bulkCalls = (fake: ReturnType<typeof targetFake>) =>
   fake.calls.filter((c) => c.path.endsWith('/sync/bulk'))
 
 describe('rewriteAssetPointers', () => {
-  const map = new Map([['as1', 'held-1']])
+  const map = new Map([[AS1, HELD_1]])
 
   it('rewrites every pointer at any depth and leaves the rest alone', () => {
     expect(
       rewriteAssetPointers(
         {
-          $asset: 'as1',
-          deep: { deeper: [{ $asset: 'as1' }, { $asset: 'unknown' }] },
-          text: 'as1',
+          $asset: AS1,
+          deep: { deeper: [{ $asset: AS1 }, { $asset: 'unknown' }] },
+          text: AS1,
           n: 1,
           nothing: null,
-          block: { kind: 'image', $asset: 'as1', alt: 'x' },
+          block: { kind: 'image', $asset: AS1, alt: 'x' },
         },
         map,
       ),
     ).toEqual({
-      $asset: 'held-1',
-      deep: { deeper: [{ $asset: 'held-1' }, { $asset: 'unknown' }] },
-      text: 'as1',
+      $asset: HELD_1,
+      deep: { deeper: [{ $asset: HELD_1 }, { $asset: 'unknown' }] },
+      text: AS1,
       n: 1,
       nothing: null,
-      block: { kind: 'image', $asset: 'held-1', alt: 'x' },
+      block: { kind: 'image', $asset: HELD_1, alt: 'x' },
     })
   })
 
@@ -64,15 +74,15 @@ describe('planRestore', () => {
     const plan = await planRestore(target(fake), 'target', 'main', await backupArchive())
     expect(plan.assets).toEqual([
       {
-        id: 'as1',
+        id: AS1,
         name: 'one.png',
         sha256: ASSETS[0].sha256,
         action: 'reuse',
-        existingId: 'held-1',
+        existingId: HELD_1,
       },
-      { id: 'as2', name: 'two.pdf', sha256: ASSETS[1].sha256, action: 'upload' },
+      { id: AS2, name: 'two.pdf', sha256: ASSETS[1].sha256, action: 'upload' },
     ])
-    // Only an upload needs a folder; `as2` was archived under `media/photos`.
+    // Only an upload needs a folder; `AS2` was archived under `media/photos`.
     expect(plan.folders).toEqual(['media/photos'])
   })
 
@@ -95,6 +105,47 @@ describe('planRestore', () => {
     // No `preview` in the archive: the archive's default environment is restored.
     const preview = await planRestore(target(fake), 'target', 'preview', reader)
     expect(preview.documents.every((d) => d.env === 'main')).toBe(true)
+  })
+})
+
+describe('an archive that names a path outside itself', () => {
+  /** The archive `backupArchive` writes, with one asset id replaced. */
+  async function archiveNaming(id: string) {
+    const fake = backupFake()
+    const api = createApi({
+      apiUrl: 'https://cms.test',
+      credential: { keyId: 'k', secret: 's' },
+      fetch: fake.fetch,
+      version: '0.1.0',
+    })
+    const out = join(mkdtempSync(join(tmpdir(), 'quillet-evil-')), 'backup')
+    await exportProject(
+      api,
+      fakeIo({ fetch: fake.fetch }),
+      'https://cms.test',
+      'acme',
+      openWriter(out, 'dir'),
+      {
+        assets: true,
+        concurrency: 4,
+      },
+    )
+    const index = JSON.parse(readFileSync(join(out, 'assets', 'index.json'), 'utf8')) as AssetView[]
+    writeFileSync(
+      join(out, 'assets', 'index.json'),
+      JSON.stringify([{ ...index[0], id }, index[1]], null, 2),
+    )
+    return openReader(out)
+  }
+
+  it('is refused before anything is read by that id', async () => {
+    const reader = await archiveNaming('../../etc/passwd')
+    const fake = targetFake()
+    await expect(planRestore(target(fake), 'target', 'main', reader)).rejects.toThrow(
+      /is not an asset id/,
+    )
+    // Nothing was asked of the target project either: the plan stops at the index.
+    expect(fake.calls.some((call) => call.method === 'POST')).toBe(false)
   })
 })
 
@@ -131,7 +182,7 @@ describe('restore', () => {
     )
     const form = upload?.body as FormData
     expect((form.get('file') as File).name).toBe('two.pdf')
-    expect(new Uint8Array(await (form.get('file') as File).arrayBuffer())).toEqual(ASSET_BYTES.as2)
+    expect(new Uint8Array(await (form.get('file') as File).arrayBuffer())).toEqual(ASSET_BYTES[AS2])
     expect(form.get('visibility')).toBe('private')
     expect(form.get('folder')).toBe('nf2')
 
@@ -156,8 +207,8 @@ describe('restore', () => {
       message: 'Restored from backup 2026-09-18T12:00:00.000Z',
       content: {
         ...bodyOf('main', LISTED, 'en-US', 2),
-        hero: { image: { $asset: 'held-1' } },
-        blocks: [{ kind: 'text', text: 'hi' }, { media: { $asset: 'new-as2' } }],
+        hero: { image: { $asset: HELD_1 } },
+        blocks: [{ kind: 'text', text: 'hi' }, { media: { $asset: NEW_AS2 } }],
       },
     })
     // A restore overwrites: it names no base.

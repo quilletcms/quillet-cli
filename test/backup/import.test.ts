@@ -4,7 +4,7 @@ import { abort, commit, stage, state, uploadNeeded } from '../../src/backup/impo
 import { NO_IMPORT_ROUTE, backup } from '../../src/commands/backup.js'
 import { run } from '../../src/main.js'
 import { fakeIo, stderrOf, stdoutOf } from '../helpers/fake-io.js'
-import { ASSET_BYTES, backupArchive, backupFake, importFake } from './fixtures.js'
+import { AS1, AS2, ASSET_BYTES, backupArchive, backupFake, importFake } from './fixtures.js'
 
 const apiOver = (fetch: typeof globalThis.fetch) =>
   createApi({
@@ -47,13 +47,13 @@ describe('stage', () => {
       { id: 'f1', name: 'media', parentId: null },
       { id: 'f2', name: 'photos', parentId: 'f1' },
     ])
-    expect(sent?.assets.map((asset) => asset.id)).toEqual(['as1', 'as2'])
+    expect(sent?.assets.map((asset) => asset.id)).toEqual([AS1, AS2])
     // One environment, under the key of the environment it will be written into.
     expect(Object.keys(sent?.documents ?? {})).toEqual(['main'])
     expect(sent?.documents.main).toHaveLength(6)
     expect(sent?.documents.main[0].versions).toHaveLength(2)
     expect(staged.environments).toEqual([{ from: 'main', into: 'main', documents: 6 }])
-    expect(staged.staged.assets).toEqual({ needed: ['as1', 'as2'], reused: [] })
+    expect(staged.staged.assets).toEqual({ needed: [AS1, AS2], reused: [] })
   })
 
   it('files the archive’s default environment under a target of another name', async () => {
@@ -76,27 +76,27 @@ describe('stage', () => {
 describe('uploadNeeded', () => {
   it('sends the missing bytes with a content-length and skips the ones held', async () => {
     const reader = await backupArchive()
-    const fake = importFake({ reused: ['as1'] })
+    const fake = importFake({ reused: [AS1] })
     const api = apiOver(fake.fetch)
     const staged = await stage(api, 'target', reader, { env: 'main' })
-    expect(staged.staged.assets).toEqual({ needed: ['as2'], reused: ['as1'] })
+    expect(staged.staged.assets).toEqual({ needed: [AS2], reused: [AS1] })
 
     const lines: string[] = []
     const sent = await uploadNeeded(api, 'target', staged.staged.id, reader, {
       progress: (line) => lines.push(line),
     })
     expect(sent).toEqual({ sent: 1, skipped: 0 })
-    expect(lines).toEqual(['uploaded as2 (1/1)'])
+    expect(lines).toEqual([`uploaded ${AS2} (1/1)`])
     const put = fake.calls.find((call) => call.method === 'PUT')
-    expect(put?.path).toBe('/api/v1/projects/target/import/im1/assets/as2')
-    expect(put?.headers.get('content-length')).toBe(String(ASSET_BYTES.as2.length))
+    expect(put?.path).toBe(`/api/v1/projects/target/import/im1/assets/${AS2}`)
+    expect(put?.headers.get('content-length')).toBe(String(ASSET_BYTES[AS2].length))
     expect(put?.headers.get('content-type')).toBe('application/octet-stream')
-    expect(fake.store.sizes.get('as2')).toBe(ASSET_BYTES.as2.length)
+    expect(fake.store.sizes.get(AS2)).toBe(ASSET_BYTES[AS2].length)
   })
 
   it('reads the import’s state first, so a resumed upload sends nothing twice', async () => {
     const reader = await backupArchive()
-    const fake = importFake({ received: ['as1', 'as2'] })
+    const fake = importFake({ received: [AS1, AS2] })
     const api = apiOver(fake.fetch)
     const staged = await stage(api, 'target', reader, { env: 'main' })
     expect(await uploadNeeded(api, 'target', staged.staged.id, reader)).toEqual({
@@ -145,7 +145,7 @@ describe('commit and abort', () => {
 describe('quillet restore, through the import route', () => {
   it('stages, uploads, commits and prints what was written', async () => {
     const archive = await archiveFile()
-    const fake = importFake({ reused: ['as1'] })
+    const fake = importFake({ reused: [AS1] })
     const io = fakeIo({ env: into, fetch: fake.fetch, isTTY: true, confirms: [true] })
     expect(await run(['restore', archive, '--env', 'main'], io, [backup])).toBe(0)
     expect(io.prompts).toEqual(['Restore into target: main?'])
@@ -170,7 +170,7 @@ describe('quillet restore, through the import route', () => {
 
   it('--json --dry-run is one document and nothing else', async () => {
     const archive = await archiveFile()
-    const fake = importFake({ reused: ['as1'] })
+    const fake = importFake({ reused: [AS1] })
     const io = fakeIo({ env: into, fetch: fake.fetch })
     expect(
       await run(['restore', archive, '--env', 'main', '--dry-run', '--json'], io, [backup]),
@@ -178,7 +178,7 @@ describe('quillet restore, through the import route', () => {
     expect(JSON.parse(stdoutOf(io))).toEqual({
       id: 'im1',
       expiresAt: '2026-09-18T13:00:00.000Z',
-      assets: { needed: ['as2'], reused: ['as1'] },
+      assets: { needed: [AS2], reused: [AS1] },
       environments: [{ from: 'main', into: 'main', documents: 6 }],
     })
     expect(fake.store.aborted).toBe(true)

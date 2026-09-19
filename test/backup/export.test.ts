@@ -14,6 +14,8 @@ import {
 import { exportProject, pool, type ExportOptions } from '../../src/backup/export.js'
 import { fakeIo } from '../helpers/fake-io.js'
 import {
+  AS1,
+  AS2,
   ASSETS,
   ASSET_BYTES,
   COMPONENT,
@@ -52,7 +54,7 @@ async function walk(fake: ReturnType<typeof backupFake>, over: Partial<ExportOpt
 }
 
 const everyPath = () => {
-  const paths = ['assets/as1', 'assets/as2', 'assets/index.json']
+  const paths = [`assets/${AS1}`, `assets/${AS2}`, 'assets/index.json']
   for (const env of ['main', 'staging']) {
     for (const key of [LISTED, INDEX, COMPONENT]) {
       for (const locale of LOCALES) paths.push(documentPath(env, key, locale))
@@ -79,7 +81,7 @@ describe('exportProject', () => {
         documents: 12,
         versions: 24,
         assets: 2,
-        bytes: ASSET_BYTES.as1.length + ASSET_BYTES.as2.length,
+        bytes: ASSET_BYTES[AS1].length + ASSET_BYTES[AS2].length,
       },
       // Neither list is this tool's to hold; the archive says so rather than
       // leaving a reader to wonder where keys.json went.
@@ -134,12 +136,12 @@ describe('exportProject', () => {
     const fake = backupFake()
     const { reader } = await walk(fake)
     const index = await reader.json<AssetView[]>('assets/index.json')
-    expect(index.map((a) => a.id)).toEqual(['as1', 'as2'])
+    expect(index.map((a) => a.id)).toEqual([AS1, AS2])
     expect(index[0]).not.toHaveProperty('url')
     expect(index[0]).toMatchObject({ name: 'one.png', sha256: ASSETS[0].sha256, folderId: null })
     expect(index[1]).toMatchObject({ name: 'two.pdf', visibility: 'private', folderId: 'f2' })
-    expect(await reader.bytes('assets/as1')).toEqual(ASSET_BYTES.as1)
-    expect(await reader.bytes('assets/as2')).toEqual(ASSET_BYTES.as2)
+    expect(await reader.bytes(`assets/${AS1}`)).toEqual(ASSET_BYTES[AS1])
+    expect(await reader.bytes(`assets/${AS2}`)).toEqual(ASSET_BYTES[AS2])
     // The signed URL is fetched as it stands, without the management credential on it.
     const bytes = fake.calls.filter((c) => c.path.startsWith('/two.pdf'))
     expect(bytes).toHaveLength(1)
@@ -147,8 +149,10 @@ describe('exportProject', () => {
   })
 
   it('stops when an asset’s bytes do not match its sha256', async () => {
-    await expect(walk(backupFake({ corruptAsset: 'as2' }))).rejects.toThrow(CliError)
-    await expect(walk(backupFake({ corruptAsset: 'as2' }))).rejects.toThrow(/two\.pdf \(as2\)/)
+    await expect(walk(backupFake({ corruptAsset: AS2 }))).rejects.toThrow(CliError)
+    await expect(walk(backupFake({ corruptAsset: AS2 }))).rejects.toThrow(
+      new RegExp(`two\\.pdf \\(${AS2}\\)`),
+    )
   })
 
   it('--no-assets keeps the index and leaves the bytes out', async () => {

@@ -111,6 +111,28 @@ describe('archive', () => {
     expect(await reader.json('project.json')).toEqual({ slug: 'acme' })
   })
 
+  it('refuses a path that climbs out of the archive, through either kind', async () => {
+    for (const kind of ['dir', 'tgz'] as const) {
+      const out = join(temp(), kind === 'dir' ? 'backup' : 'backup.tgz')
+      await write(out, kind)
+      const reader = await openReader(out)
+      for (const path of [
+        '../secret.json',
+        'assets/../../secret.json',
+        '/etc/passwd',
+        'assets/./a1',
+        'assets//a1',
+        '..\\secret.json',
+      ]) {
+        await expect(reader.json(path)).rejects.toThrow(CliError)
+        await expect(reader.bytes(path)).rejects.toThrow(/is not a path in it/)
+      }
+      // The refusal is about the path, not about the file being missing.
+      await expect(reader.bytes('assets/nothing')).rejects.toThrow(/holds no assets\/nothing/)
+      await reader.close()
+    }
+  })
+
   it('refuses a directory that holds no manifest, and a format it cannot read', async () => {
     await expect(openReader(temp())).rejects.toThrow(/holds no manifest\.json/)
     const next = join(temp(), 'next')

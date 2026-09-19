@@ -3,6 +3,7 @@ import { must, type Api } from '../api/client.js'
 import { CliError } from '../api/errors.js'
 import type { components, paths } from '../api/schema.js'
 import {
+  requireAssetId,
   type ArchiveReader,
   type ArchivedDocument,
   type AssetView,
@@ -146,7 +147,9 @@ export async function uploadNeeded(
   const missing = before.assets.missing
   const skipped = before.assets.needed.length - missing.length
   let sent = 0
-  await pool(missing, options.concurrency ?? IN_FLIGHT, async (assetId) => {
+  await pool(missing, options.concurrency ?? IN_FLIGHT, async (rawId) => {
+    // The id names a file in the archive and a path segment in the PUT below.
+    const assetId = requireAssetId(rawId, `the import's list of missing assets`)
     const bytes = await reader.bytes(`assets/${assetId}`)
     must(
       await api.PUT('/api/v1/projects/{project}/import/{importId}/assets/{id}', {
