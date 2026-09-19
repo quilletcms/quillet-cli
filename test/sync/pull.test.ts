@@ -212,6 +212,17 @@ describe('pull', () => {
     expect(out.lock[lockKey('docs/gone', 'en-US')]).toEqual(lock[lockKey('docs/gone', 'en-US')])
   })
 
+  it('asks for a key through the shared serializer, so its slashes stay slashes', async () => {
+    const dir = workingCopy({})
+    const { api, calls } = server([
+      { key: 'docs/intro', locale: 'en-US', type: 'md', content: '# Hello', version: 4 },
+    ])
+    await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, {})
+    const asked = calls.filter((call) => call.path.startsWith(`${BASE}/documents/`))
+    expect(asked.map((call) => call.path)).toContain(`${BASE}/documents/docs/intro`)
+    expect(asked.some((call) => call.path.includes('%2F'))).toBe(false)
+  })
+
   it('removes the file the old type wrote when the server changed the type', async () => {
     const dir = workingCopy({ 'docs/intro.en-US.md': '# Hi' })
     const { api } = server([
