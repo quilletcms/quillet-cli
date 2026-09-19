@@ -419,7 +419,7 @@ export interface paths {
         };
         /**
          * List documents
-         * @description Drafts included, bodies excluded: a page of a hundred documents would otherwise carry a hundred bodies to draw a tree. Page with `cursor`, which is opaque and encodes both the key and the locale it stopped at. Folder `_index` documents are not content and never appear here. `preview` is the value of the component’s `x-quillet.preview` field in this document’s current body, trimmed and cut to 120 characters, or `null`. It is derived on every save from the schema version the save was measured against: changing a component’s preview field relabels an instance on its next save, not on the change. The dashboard labels an instance `preview ?? title ?? key`. `_singletons/<name>` holds the one instance of a singleton component — a component whose body carries `x-quillet.singleton: true`. Its `effectiveSchema` is that component whatever the row or the folder says — and whether or not the component still carries the flag, because the key is the binding and the flag decides how many instances there may be rather than what one is bound to — and `schemaSource` is `singleton`; a `schema` on it is refused, and creating the component’s instance anywhere else is too. Unlike `_schemas/`, the folder is served and listed by delivery.
+         * @description Drafts included, bodies excluded: a page of a hundred documents would otherwise carry a hundred bodies to draw a tree. Page with `cursor`, which is opaque and encodes both the key and the locale it stopped at. Folder `_index` documents are not content and appear only under `includeIndex=true`. `preview` is the value of the component’s `x-quillet.preview` field in this document’s current body, trimmed and cut to 120 characters, or `null`. It is derived on every save from the schema version the save was measured against: changing a component’s preview field relabels an instance on its next save, not on the change. The dashboard labels an instance `preview ?? title ?? key`. `_singletons/<name>` holds the one instance of a singleton component — a component whose body carries `x-quillet.singleton: true`. Its `effectiveSchema` is that component whatever the row or the folder says — and whether or not the component still carries the flag, because the key is the binding and the flag decides how many instances there may be rather than what one is bound to — and `schemaSource` is `singleton`; a `schema` on it is refused, and creating the component’s instance anywhere else is too. Unlike `_schemas/`, the folder is served and listed by delivery.
          */
         get: operations["documents.list"];
         put?: never;
@@ -820,7 +820,7 @@ export interface paths {
         get?: never;
         /**
          * Upload one archived file’s bytes
-         * @description The raw bytes of `assets/<id>`, with a `Content-Length` — no multipart envelope, because the archive’s index already says what this file is. The bytes are hashed as they stream and refused unless they match the archive’s `sha256`; the type is sniffed and must be on the allow-list and be the type the archive recorded. Over `ASSET_MAX_BYTES` is 413, and no `Content-Length` is 422 — a chunked body is the one shape this route cannot bound before reading it. Idempotent: re-sending a file that has already arrived, or one this project was already holding, is a 200 that stores nothing. Image dimensions are not re-probed and EXIF is not stripped a second time — the archived `width`, `height` and `animated` are restored as they were, and a second strip pass would change the very bytes the `sha256` is checked against.
+         * @description The raw bytes of `assets/<id>`, with a `Content-Length` — no multipart envelope, because the archive’s index already says what this file is. The bytes are hashed as they stream and refused unless they match the archive’s `sha256`; their length must be the archive’s `size`; the type is sniffed and must be on the allow-list and be the type the archive recorded. Over `ASSET_MAX_BYTES` is 413, and no `Content-Length` is 422 — a chunked body is the one shape this route cannot bound before reading it. Idempotent: re-sending a file that has already arrived, or one this project was already holding, is a 200 that stores nothing. Image dimensions are not re-probed and EXIF is not stripped a second time — the archived `width`, `height` and `animated` are restored as they were, and a second strip pass would change the very bytes the `sha256` is checked against.
          */
         put: operations["import.bytes"];
         post?: never;
@@ -841,7 +841,7 @@ export interface paths {
         put?: never;
         /**
          * Write a staged archive into the project
-         * @description One transaction per environment, in the `sync/bulk` shape: the asset rows (with the ids, the folders and the timestamps the archive gave them), then the `_schemas/` documents, then every other document with every version, every message, every author and every timestamp the archive carried — and the publish pointer at whichever version was live, which is the whole reason this route exists. `environments` narrows it; absent, every staged environment not yet written is committed. Bodies are **not** re-validated against the schemas: a restore puts back what was valid when it was written. What the schemas now in force refuse is reported under `warnings`, worded exactly as the validate action words it. Refused with 409 `assets_missing` while any needed byte has not arrived. If one environment’s transaction fails the others still commit: the answer is 207, `failed` names it, and the import stays staged so that environment alone can be retried. A commit that leaves nothing staged deletes the import.
+         * @description One transaction per environment, in the `sync/bulk` shape: the asset rows (with the ids, the folders and the timestamps the archive gave them), then the `_schemas/` documents, then every other document with every version, every message, every author and every timestamp the archive carried — and the publish pointer at whichever version was live, which is the whole reason this route exists. `environments` narrows it; absent, every staged environment not yet written is committed. Bodies are **not** re-validated against the schemas: a restore puts back what was valid when it was written. What the schemas now in force refuse is reported under `warnings`, worded exactly as the validate action words it. Refused with 409 `assets_missing` while any needed byte has not arrived. If one environment’s transaction fails the others still commit: the answer is 207, `failed` names it, and the import stays staged so that environment alone can be retried. A commit that leaves nothing staged deletes the import. An id a row now holds with different bytes is 409 `asset_conflict`, as staging would have said had the row existed then: the archive’s pointers would resolve to a file that is not the one they meant.
          */
         post: operations["import.commit"];
         delete?: never;
@@ -3652,6 +3652,8 @@ export interface operations {
                 type?: "json" | "md" | "text";
                 limit?: string;
                 cursor?: string;
+                /** @description When `true`, folder `_index` documents are listed as rows of their own. A backup needs this to find a folder that holds nothing else; a tree does not. */
+                includeIndex?: "true" | "false";
             };
             header?: never;
             path: {
@@ -5816,13 +5818,13 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description The commit cannot run yet: some asset bytes have not arrived (`assets_missing`), or another commit of this import is still in flight (`conflict`). Nothing was written. */
+            /** @description The commit cannot run yet: some asset bytes have not arrived (`assets_missing`), or a commit of this project is already in flight (`conflict`). An id a row now holds with different bytes is `asset_conflict`, which waiting does not clear: it is what staging would have said had the row existed then. Nothing was written. One key rather than three, because a route documents one body per status. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AssetsMissing"] | components["schemas"]["Conflict"];
+                    "application/json": components["schemas"]["AssetsMissing"] | components["schemas"]["Conflict"] | components["schemas"]["AssetConflict"];
                 };
             };
             /** @description The request was understood and refused, field by field. */

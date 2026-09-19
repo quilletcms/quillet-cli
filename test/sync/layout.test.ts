@@ -1,8 +1,15 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+  existsSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { UsageError } from '../../src/api/errors.js'
+import { CliError, UsageError } from '../../src/api/errors.js'
 import {
   canonical,
   contentHash,
@@ -150,6 +157,33 @@ describe('scan, read, write', () => {
     // Meta that says nothing removes the sidecar rather than leaving an empty one behind.
     writeDoc(dir, 'docs/a', 'en-US', 'json', { b: 2 }, { title: null, tags: [] })
     expect(existsSync(metaPathFor(dir, 'docs/a', 'en-US'))).toBe(false)
+  })
+
+  it('refuses to write through a symbolic link, whether the file or a folder is one', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'quillet-outside-'))
+    const canary = join(outside, 'canary.md')
+    writeFileSync(canary, 'ORIGINAL')
+    const dir = mkdtempSync(join(tmpdir(), 'quillet-layout-'))
+    mkdirSync(join(dir, 'docs'))
+    // A checked-out link where a document would go: the scan does not list it, so a
+    // pull sees "no local file" and would write straight through to the target.
+    symlinkSync(canary, join(dir, 'docs', 'intro.en-US.md'))
+    expect(() => writeDoc(dir, 'docs/intro', 'en-US', 'md', '# Remote', null)).toThrow(CliError)
+    expect(readFileSync(canary, 'utf8')).toBe('ORIGINAL')
+
+    // A linked folder is the same hole one level up.
+    symlinkSync(outside, join(dir, 'linked'))
+    expect(() => writeDoc(dir, 'linked/page', 'en-US', 'md', '# Remote', null)).toThrow(
+      /symbolic link/,
+    )
+    expect(existsSync(join(outside, 'page.en-US.md'))).toBe(false)
+
+    // The sidecar is written through the same check.
+    symlinkSync(canary, join(dir, 'docs', 'plain.en-US.meta.json'))
+    expect(() => writeDoc(dir, 'docs/plain', 'en-US', 'md', '# Body', { title: 'T' })).toThrow(
+      /symbolic link/,
+    )
+    expect(readFileSync(canary, 'utf8')).toBe('ORIGINAL')
   })
 
   it('reads a document whose body is not valid JSON as a CliError naming the file', () => {
