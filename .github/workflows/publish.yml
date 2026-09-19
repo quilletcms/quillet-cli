@@ -1,0 +1,30 @@
+name: publish
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      - run: npm ci
+      - name: tag matches package.json version
+        run: >
+          node -e 'const v=JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version,
+          t=process.env.GITHUB_REF_NAME.replace(/^v/,"");
+          if (v!==t) { console.error(`tag ${t} does not match package.json version ${v}`); process.exit(1) }'
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
