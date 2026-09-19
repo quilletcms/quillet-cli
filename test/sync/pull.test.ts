@@ -378,10 +378,13 @@ describe('pull', () => {
   })
 
   it('keeps a sidecar edited locally when the body has not changed, and reports it', async () => {
-    const dir = workingCopy({
-      'docs/fresh.en-US.json': '{\n  "a": 1\n}\n',
-      'docs/fresh.en-US.meta.json': '{\n  "title": "edited locally"\n}\n',
-    })
+    // Each case gets its own working copy: the third rewrites the sidecar, and a
+    // shared directory would make one failure read as three.
+    const edited = () =>
+      workingCopy({
+        'docs/fresh.en-US.json': '{\n  "a": 1\n}\n',
+        'docs/fresh.en-US.meta.json': '{\n  "title": "edited locally"\n}\n',
+      })
     const id = lockKey('docs/fresh', 'en-US')
     const lock: Lock = {
       [id]: { version: 1, hash: contentHash({ a: 1 }), meta: { title: 'Fresh' } },
@@ -392,29 +395,59 @@ describe('pull', () => {
       ])
 
     // The server retitled it too: a conflict, and nothing on disk or in the lock moves.
-    const { api: moved } = remote(2, 'remote title')
-    const out = await pull(moved, 'acme', 'main', dir, docsScope, ['en-US'], lock, { force: false })
+    const one = edited()
+    const out = await pull(
+      remote(2, 'remote title').api,
+      'acme',
+      'main',
+      one,
+      docsScope,
+      ['en-US'],
+      lock,
+      {
+        force: false,
+      },
+    )
     expect(out.written).toEqual([])
     expect(out.kept.map((e) => [e.key, e.status, e.metaChanged])).toEqual([
       ['docs/fresh', 'conflict', true],
     ])
-    expect(JSON.parse(read(dir, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'edited locally' })
+    expect(JSON.parse(read(one, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'edited locally' })
     expect(out.lock[id]).toEqual(lock[id])
 
     // The server as the lock remembers it: a plain local change, kept all the same.
-    const { api: quiet } = remote(1, 'Fresh')
-    const again = await pull(quiet, 'acme', 'main', dir, docsScope, ['en-US'], lock, {
-      force: false,
-    })
+    const two = edited()
+    const again = await pull(
+      remote(1, 'Fresh').api,
+      'acme',
+      'main',
+      two,
+      docsScope,
+      ['en-US'],
+      lock,
+      {
+        force: false,
+      },
+    )
     expect(again.kept.map((e) => [e.status, e.metaChanged])).toEqual([['local-change', true]])
-    expect(JSON.parse(read(dir, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'edited locally' })
+    expect(JSON.parse(read(two, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'edited locally' })
 
     // --force takes the server's sidecar, as it takes the server's body.
-    const forced = await pull(moved, 'acme', 'main', dir, docsScope, ['en-US'], lock, {
-      force: true,
-    })
+    const three = edited()
+    const forced = await pull(
+      remote(2, 'remote title').api,
+      'acme',
+      'main',
+      three,
+      docsScope,
+      ['en-US'],
+      lock,
+      {
+        force: true,
+      },
+    )
     expect(forced.written).toHaveLength(1)
-    expect(JSON.parse(read(dir, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'remote title' })
+    expect(JSON.parse(read(three, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'remote title' })
     expect(forced.lock[id]).toEqual({
       version: 2,
       hash: contentHash({ a: 1 }),
