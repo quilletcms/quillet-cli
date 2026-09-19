@@ -3,7 +3,7 @@ import { keyPath, must, type Api } from '../api/client.js'
 import { CliError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { SyncScope } from '../config.js'
-import type { DiffEntry } from './diff.js'
+import { sameMeta, type DiffEntry } from './diff.js'
 import {
   contentHash,
   inScope,
@@ -11,6 +11,7 @@ import {
   normaliseMeta,
   pathFor,
   readBody,
+  readMeta,
   scanLocal,
   writeDoc,
   type DocType,
@@ -184,10 +185,18 @@ export async function pull(
     }
     const found = byIdentity.get(id) ?? null
     const localHash = found ? contentHash(readBody(found)) : null
+    const localMeta = found ? readMeta(contentDir, found.key, found.locale) : null
+    const fields = normaliseMeta(metaOf(view))
     const localChanged =
       localHash !== null && (entry ? localHash !== entry.hash : localHash !== remoteHash)
-    if (localChanged && !options.force) {
-      const remoteChanged = entry ? remoteHash !== entry.hash : true
+    // The sidecar is local work as much as the body is: a title edited while the body
+    // stayed put must not be replaced by the server's. Measured against the lock, as
+    // the body is, or against the server when the lock has nothing to measure by.
+    const metaChanged = found !== null && !sameMeta(localMeta, entry ? (entry.meta ?? null) : fields)
+    if ((localChanged || metaChanged) && !options.force) {
+      const remoteChanged = entry
+        ? remoteHash !== entry.hash || !sameMeta(fields, entry.meta ?? null)
+        : true
       kept.push({
         key: view.key,
         locale: view.locale,
@@ -196,11 +205,10 @@ export async function pull(
         remoteVersion: view.version,
         remoteHash,
         lock: entry,
-        metaChanged: false,
+        metaChanged,
       })
       continue
     }
-    const fields = normaliseMeta(metaOf(view))
     let path: string
     try {
       path = writeDoc(contentDir, view.key, view.locale, view.type as DocType, view.content, fields)
