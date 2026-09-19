@@ -4,6 +4,7 @@ import { keyPath, must } from '../api/client.js'
 import { ApiError, UsageError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { CommandGroup, Context } from '../main.js'
+import { validKey } from '../sync/layout.js'
 
 type DocumentView = components['schemas']['DocumentView']
 type VersionView = components['schemas']['VersionView']
@@ -13,28 +14,18 @@ type WorkQueueItem = components['schemas']['WorkQueueItem']
 type DocumentType = DocumentView['type']
 type WorkQueueView = components['schemas']['WorkQueuePage']['view']
 
-/** A key segment: what the CMS accepts between the slashes. */
-const SEGMENT = /^[a-z0-9][a-z0-9._-]*$/
-/** The two reserved roots, each of which holds exactly one level below it. */
-const RESERVED_ROOTS = ['_schemas', '_singletons'] as const
-
 /**
- * A document key, as §6 and the CMS's own grammar have it: `/`-separated segments,
- * `_index` as the last segment of a folder's settings document, and `_schemas/<name>`
- * and `_singletons/<name>` for a component and a singleton. None of the three
- * reserved words names a document on its own.
+ * A document key, checked against the one copy of the CMS's grammar this tool has
+ * (`sync/layout.ts`), so a key the CMS accepts is a key the CLI sends.
+ *
+ * `_index` on its own is the root folder's settings document — `parseKey` accepts
+ * it and `indexFolderOf` answers the root for it — so it is a key like any other.
+ * `_schemas` and `_singletons` are folders and name no document alone.
  */
 export function requireKey(key: string): string {
-  const segments = key.split('/')
-  const root = segments[0] as (typeof RESERVED_ROOTS)[number]
-  const valid = RESERVED_ROOTS.includes(root)
-    ? segments.length === 2 && SEGMENT.test(segments[1])
-    : segments.every((segment, i) =>
-        segment === '_index' ? i > 0 && i === segments.length - 1 : SEGMENT.test(segment),
-      )
-  if (!valid) {
+  if (!validKey(key.split('/'))) {
     throw new UsageError(
-      `"${key}" is not a document key. A key is lowercase segments joined by / — docs/intro, docs/v1.2/intro, docs/_index, _schemas/hero or _singletons/settings.`,
+      `"${key}" is not a document key. A key is lowercase segments joined by / — docs/intro, docs/v1.2/intro, _index, docs/_index, _schemas/hero or _singletons/settings.`,
     )
   }
   return key

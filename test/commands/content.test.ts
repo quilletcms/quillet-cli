@@ -299,6 +299,31 @@ describe('the key grammar', () => {
   const dir = mkdtempSync(join(tmpdir(), 'quillet-keys-'))
   writeFileSync(join(dir, 'settings.json'), '{"defaultSchema":"page"}')
 
+  it('sends the root _index, which is the root folder\u2019s settings document', async () => {
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents/*': ({ path }) => [
+        200,
+        { ...view(path.split('/documents/')[1], { type: 'json' }), content: { a: 1 } },
+      ],
+      'PUT /api/v1/projects/acme/envs/main/documents/*': ({ body }) => [
+        200,
+        view('_index', { version: 7, ...(body as object) }),
+      ],
+    })
+    expect(await run(['content', 'get', '_index'], fakeIo({ env, fetch }), [content])).toBe(0)
+    expect(
+      await run(
+        ['content', 'put', '_index', '--file', join(dir, 'settings.json')],
+        fakeIo({ env, fetch }),
+        [content],
+      ),
+    ).toBe(0)
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'GET /api/v1/projects/acme/envs/main/documents/_index',
+      'PUT /api/v1/projects/acme/envs/main/documents/_index',
+    ])
+  })
+
   it('accepts _index, _schemas, _singletons and a dotted segment', async () => {
     const { fetch, calls } = fakeApi({
       'GET /api/v1/projects/acme/envs/main/documents/*': ({ path }) => [
@@ -338,7 +363,7 @@ describe('the key grammar', () => {
   })
   it('refuses a bare reserved word and a shouted segment, without a request', async () => {
     const { fetch, calls } = fakeApi({})
-    for (const key of ['_index', '_schemas', '_singletons', 'Docs/Intro', 'docs//intro']) {
+    for (const key of ['_schemas', '_singletons', 'Docs/Intro', 'docs//intro', 'docs/_index/a']) {
       const io = fakeIo({ env, fetch })
       expect(await run(['content', 'get', key], io, [content])).toBe(2)
       expect(stderrOf(io)).toContain('is not a document key')
