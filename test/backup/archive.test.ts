@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -142,6 +142,24 @@ describe('archive', () => {
     await expect(reader.json(`assets/${id}`)).rejects.toThrow(/points outside it/)
     expect(await reader.list('assets/')).toEqual(['assets/a1'])
     // A regular file is still read, through the same resolution.
+    expect(await reader.bytes('assets/a1')).toEqual(bytes)
+  })
+
+  it('refuses a directory archive entry that is a hard link to a file outside it', async () => {
+    const outside = temp()
+    const secret = join(outside, 'secret')
+    writeFileSync(secret, 'LOCAL_SECRET_CANARY')
+    const out = join(temp(), 'backup')
+    await write(out, 'dir')
+    // A hard link has no target to resolve: realpath answers a path inside the archive,
+    // and only the link count says the file is somebody else's as well.
+    const id = 'bcdefghijklmnopqrstuvwxyz2'
+    linkSync(secret, join(out, 'assets', id))
+    const reader = await openReader(out)
+    await expect(reader.bytes(`assets/${id}`)).rejects.toThrow(/hard link/)
+    await expect(reader.json(`assets/${id}`)).rejects.toThrow(/hard link/)
+    // The listing agrees with the read: neither offers it.
+    expect(await reader.list('assets/')).toEqual(['assets/a1'])
     expect(await reader.bytes('assets/a1')).toEqual(bytes)
   })
 
