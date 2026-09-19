@@ -123,6 +123,7 @@ describe('archive', () => {
     expect(await reader.list('envs/')).toEqual([])
     expect(await reader.list('assets/')).toEqual([])
     expect((await reader.manifest()).counts.documents).toBe(0)
+    // Nothing beside it: neither the tree it was built in nor the one it replaced.
     expect(readdirSync(dirname(out))).toEqual(['backup'])
     // The partial directory is renamed, not removed, so it must stop being tracked.
     expect(scratchDirectories().filter((d) => !held.has(d))).toEqual([])
