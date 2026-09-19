@@ -1,8 +1,18 @@
 import { randomBytes } from 'node:crypto'
 import { createReadStream, rmSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, posix, resolve } from 'node:path'
+import { dirname, join, posix, resolve, sep } from 'node:path'
 import { create, extract } from 'tar'
 import { CliError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
@@ -216,7 +226,8 @@ async function walk(root: string, at = ''): Promise<string[]> {
   for (const entry of entries) {
     const path = at ? posix.join(at, entry.name) : entry.name
     if (entry.isDirectory()) found.push(...(await walk(root, path)))
-    else found.push(path)
+    else if (entry.isFile()) found.push(path)
+    // A link is neither: it is not part of the archive, whatever it points at.
   }
   return found
 }
@@ -226,8 +237,19 @@ function readerOver(root: string, source: string, unpackedInto?: string): Archiv
     // Outside the catch: a path that climbs out of the archive is a refusal of its
     // own, not "the archive holds no such file".
     const segments = safePath(path, source)
+    const file = join(root, ...segments)
+    // The lexical check above, and now the real one: a directory somebody else
+    // wrote can hold `assets/<id>` as a link to any file on this machine, and a
+    // restore would read it and upload it. Both sides through `realpath`, because
+    // the root itself may sit under a link (`/var` on macOS).
+    const base = await realpath(root)
+    const real = await realpath(file).catch(() => null)
+    if (real === null) throw new CliError(`${source} holds no ${path}`)
+    if (real !== base && !real.startsWith(base + sep)) {
+      throw new CliError(`${source} was asked for ${JSON.stringify(path)}, which points outside it`)
+    }
     try {
-      return await readFile(join(root, ...segments))
+      return await readFile(real)
     } catch {
       throw new CliError(`${source} holds no ${path}`)
     }

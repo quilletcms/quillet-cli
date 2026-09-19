@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -126,6 +126,23 @@ describe('archive', () => {
     expect(readdirSync(dirname(out))).toEqual(['backup'])
     // The partial directory is renamed, not removed, so it must stop being tracked.
     expect(scratchDirectories().filter((d) => !held.has(d))).toEqual([])
+  })
+
+  it('refuses a directory archive entry that is a link to something outside it', async () => {
+    const outside = temp()
+    writeFileSync(join(outside, 'secret'), 'LOCAL_SECRET_CANARY')
+    const out = join(temp(), 'backup')
+    await write(out, 'dir')
+    // A valid asset id, pointing at a file on this machine: the lexical check passes,
+    // and a restore would read it and upload it to the target CMS.
+    const id = 'bcdefghijklmnopqrstuvwxyz2'
+    symlinkSync(join(outside, 'secret'), join(out, 'assets', id))
+    const reader = await openReader(out)
+    await expect(reader.bytes(`assets/${id}`)).rejects.toThrow(/points outside it/)
+    await expect(reader.json(`assets/${id}`)).rejects.toThrow(/points outside it/)
+    expect(await reader.list('assets/')).toEqual(['assets/a1'])
+    // A regular file is still read, through the same resolution.
+    expect(await reader.bytes('assets/a1')).toEqual(bytes)
   })
 
   it('refuses a path that climbs out of the archive, through either kind', async () => {
