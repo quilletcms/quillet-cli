@@ -841,7 +841,7 @@ export interface paths {
         put?: never;
         /**
          * Write a staged archive into the project
-         * @description One transaction per environment, in the `sync/bulk` shape: the asset rows (with the ids, the folders and the timestamps the archive gave them), then the `_schemas/` documents, then every other document with every version, every message, every author and every timestamp the archive carried — and the publish pointer at whichever version was live, which is the whole reason this route exists. `environments` narrows it; absent, every staged environment not yet written is committed. Bodies are **not** re-validated against the schemas: a restore puts back what was valid when it was written. What the schemas now in force refuse is reported under `warnings`, worded exactly as the validate action words it. Refused with 409 `assets_missing` while any needed byte has not arrived. If one environment’s transaction fails the others still commit: the answer is 207, `failed` names it, and the import stays staged so that environment alone can be retried. A commit that leaves nothing staged deletes the import.
+         * @description One transaction per environment, in the `sync/bulk` shape: the asset rows (with the ids, the folders and the timestamps the archive gave them), then the `_schemas/` documents, then every other document with every version, every message, every author and every timestamp the archive carried — and the publish pointer at whichever version was live, which is the whole reason this route exists. `environments` narrows it; absent, every staged environment not yet written is committed. Bodies are **not** re-validated against the schemas: a restore puts back what was valid when it was written. What the schemas now in force refuse is reported under `warnings`, worded exactly as the validate action words it. Refused with 409 `assets_missing` while any needed byte has not arrived. If one environment’s transaction fails the others still commit: the answer is 207, `failed` names it, and the import stays staged so that environment alone can be retried. A commit that leaves nothing staged deletes the import. An id a row now holds with different bytes is 409 `asset_conflict`, as staging would have said had the row existed then: the archive’s pointers would resolve to a file that is not the one they meant.
          */
         post: operations["import.commit"];
         delete?: never;
@@ -5818,13 +5818,13 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description The commit cannot run yet: some asset bytes have not arrived (`assets_missing`), or another commit of this import is still in flight (`conflict`). Nothing was written. */
+            /** @description The commit cannot run yet: some asset bytes have not arrived (`assets_missing`), or a commit of this project is already in flight (`conflict`). An id a row now holds with different bytes is `asset_conflict`, which waiting does not clear: it is what staging would have said had the row existed then. Nothing was written. One key rather than three, because a route documents one body per status. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AssetsMissing"] | components["schemas"]["Conflict"];
+                    "application/json": components["schemas"]["AssetsMissing"] | components["schemas"]["Conflict"] | components["schemas"]["AssetConflict"];
                 };
             };
             /** @description The request was understood and refused, field by field. */
