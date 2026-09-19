@@ -21,6 +21,19 @@ describe('store', () => {
     expect(readStore(io)['https://cms.test'].keyId).toBe('qk_1')
     expect(readFileSync(p, 'utf8')).toContain('"savedAt"')
   })
+  it('re-tightens a store somebody left readable, on posix', () => {
+    const io = fakeIo()
+    writeStore(io, {})
+    if (process.platform === 'win32') return
+    // `mode` on the write only applies to a file being created, so a store that was
+    // once 0644 would stay readable and the next read would refuse it.
+    chmodSync(storePath(io), 0o644)
+    expect(statSync(storePath(io)).mode & 0o777).toBe(0o644)
+    writeStore(io, { 'https://cms.test': { keyId: 'qk_1', secret: 'qs_1', savedAt: 'x' } })
+    expect(statSync(storePath(io)).mode & 0o777).toBe(0o600)
+    expect(readStore(io)['https://cms.test'].keyId).toBe('qk_1')
+  })
+
   it('refuses a readable store on posix and answers {} when absent', () => {
     const io = fakeIo()
     expect(readStore(io)).toEqual({})

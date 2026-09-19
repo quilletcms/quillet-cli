@@ -236,7 +236,9 @@ export const assets: CommandGroup = {
       .option('--out <path>', "where to write it; the file's own name by default")
       .action(async (id: string, options: { out?: string }) => {
         const asset = await readAsset(ctx, id)
-        const path = resolve(ctx.io.cwd, options.out ?? asset.name)
+        // The stored name is the uploader's and may hold separators: only its last
+        // segment names the default file, so a download never writes outside the cwd.
+        const path = resolve(ctx.io.cwd, options.out ?? basename(asset.name))
         if (existsSync(path) && !ctx.flags.yes) {
           throw new DecisionError(`${path} is already there. Pass --yes to overwrite it.`)
         }

@@ -113,6 +113,7 @@ Some details worth knowing before you reach for `--help`:
 
 ```bash
 quillet init --scope docs/ --content-dir content   # writes the sync section, then pulls
+quillet status                                     # the one-line form of diff
 quillet diff                                       # what moved, and where
 quillet push --publish                             # send local changes, publish what changed
 quillet pull                                       # bring the working copy up to the server

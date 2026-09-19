@@ -143,14 +143,15 @@ export async function run(argv: string[], io: Io, groups?: CommandGroup[]): Prom
   // Under --json the answer is JSON on stderr, so commander's own prose is held back
   // until the catch below decides whether it becomes an envelope (spec §5.2).
   const wantsJson = argv.includes('--json')
-  const held: string[] = []
   const program = new Command('quillet')
     .description('The Quillet CMS command line')
     .version(io.version, '-V, --version')
     .exitOverride()
     .configureOutput({
       writeOut: (s) => io.stdout(s),
-      writeErr: (s) => (wantsJson ? held.push(s) : io.stderr(s)),
+      writeErr: (s) => {
+        if (!wantsJson) io.stderr(s)
+      },
     })
     .showHelpAfterError()
 

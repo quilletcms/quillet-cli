@@ -316,6 +316,15 @@ describe('assets download', () => {
     expect(existsSync(join(cwd, 'files/x.png'))).toBe(true)
     expect(stderrOf(io)).toBe('')
   })
+  it('takes only the last segment of the stored name as the default path', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quillet-dl-'))
+    const { fetch } = fakeApi(routes({ name: '../../escaped/hero.png' }))
+    const io = fakeIo({ env, fetch, cwd })
+    expect(await run(['assets', 'download', 'a1'], io, [assets])).toBe(0)
+    expect(existsSync(join(cwd, 'hero.png'))).toBe(true)
+    expect(stdoutOf(io)).toContain(`to ${join(cwd, 'hero.png')}.`)
+  })
+
   it('refuses to overwrite without --yes, and keeps nothing when the hash is wrong', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quillet-dl-'))
     writeFileSync(join(cwd, 'hero.png'), 'mine')
