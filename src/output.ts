@@ -117,17 +117,23 @@ export class Printer {
 
   error(err: CliError): void {
     const fields = err instanceof ApiError ? err.fields : {}
+    // The one sentence the CLI adds to the API's answer. It is as useful to a script
+    // as to a person, so `--json` carries it too rather than dropping it on the floor.
+    const hint =
+      err instanceof AuthError && err.message.includes(OWNER_ROUTE) ? PERSONAL_TOKEN : undefined
     if (this.flags.json) {
-      return this.io.stderr(
-        JSON.stringify({ error: errorCode(err), message: err.message, fields }, null, 2) + '\n',
-      )
+      const envelope = {
+        error: errorCode(err),
+        message: err.message,
+        fields,
+        ...(hint ? { hint } : {}),
+      }
+      return this.io.stderr(JSON.stringify(envelope, null, 2) + '\n')
     }
     this.io.stderr(this.c.red(err.message) + '\n')
     for (const [field, message] of Object.entries(fields)) {
       this.io.stderr(`  ${field}: ${message}\n`)
     }
-    if (err instanceof AuthError && err.message.includes(OWNER_ROUTE)) {
-      this.io.stderr(PERSONAL_TOKEN + '\n')
-    }
+    if (hint) this.io.stderr(hint + '\n')
   }
 }

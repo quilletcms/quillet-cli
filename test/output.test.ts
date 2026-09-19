@@ -81,6 +81,20 @@ describe('Printer', () => {
     const plain = fakeIo()
     new Printer(plain, { json: false, quiet: false, color: false }).error(new AuthError('nope'))
     expect(stderrOf(plain)).toBe('nope\n')
+
+    // The same sentence under --json, as a field of its own: a script reads it too.
+    const j = fakeIo()
+    new Printer(j, { json: true, quiet: false, color: false }).error(owner)
+    expect(JSON.parse(stderrOf(j))).toEqual({
+      error: 'unauthorized',
+      message: 'This needs the owner role, which an API key never has.',
+      fields: {},
+      hint: 'Sign in with a personal token to do this.',
+    })
+    // And no `hint` key at all on an error that has none.
+    const other = fakeIo()
+    new Printer(other, { json: true, quiet: false, color: false }).error(new AuthError('nope'))
+    expect(JSON.parse(stderrOf(other))).not.toHaveProperty('hint')
   })
   it('colours the message and the headers when colour is on', () => {
     const io = fakeIo()

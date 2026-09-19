@@ -92,8 +92,21 @@ export function createApi(options: ApiOptions): Api {
  * Unwraps an openapi-fetch result or throws the mapped error. Call as
  * `must(await api.GET(...))`. openapi-fetch has already parsed a JSON error
  * body into `result.error`, so the mapping is synchronous.
+ *
+ * A `parseAs: 'text'` call is the exception: its refusal arrives as a string
+ * even when the API sent its own JSON envelope, so a body that parses is parsed
+ * and the API's `error` code and message survive.
  */
 export function must<T>(result: { data?: T; error?: unknown; response: Response }): T {
   if (result.response.ok) return result.data as T
-  throw errorFromEnvelope(result.response.status, result.error, currentSecret)
+  const body = typeof result.error === 'string' ? jsonOrText(result.error) : result.error
+  throw errorFromEnvelope(result.response.status, body, currentSecret)
+}
+
+const jsonOrText = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
 }

@@ -28,6 +28,33 @@ describe('createApi', () => {
     expect(calls[0].headers.get('user-agent')).toBe('quillet-cli/0.1.0')
   })
 
+  it('must() reads a refusal handed back as text, when the text is the envelope', () => {
+    // A `parseAs: 'text'` route (`quillet types`) can hand the body back as a string
+    // even when the API sent its own JSON envelope: the message has to survive it.
+    const response = new Response(null, { status: 422 })
+    try {
+      must({
+        error:
+          '{"error":"validation_failed","message":"Unknown locale.","fields":{"locale":"No."}}',
+        response,
+      })
+      expect.unreachable('must() should have thrown')
+    } catch (error) {
+      const api = error as ApiError
+      expect(api).toBeInstanceOf(ApiError)
+      expect(api.code).toBe('validation_failed')
+      expect(api.message).toBe('Unknown locale.')
+      expect(api.fields).toEqual({ locale: 'No.' })
+    }
+    // Text that is not the envelope is still just text.
+    try {
+      must({ error: 'gateway down', response: new Response(null, { status: 502 }) })
+      expect.unreachable('must() should have thrown')
+    } catch (error) {
+      expect((error as ApiError).message).toBe('Quillet answered 502')
+    }
+  })
+
   it('must() throws the mapped error with the secret redacted', async () => {
     const { fetch } = fakeApi({
       'GET /api/v1/auth/me': () => [

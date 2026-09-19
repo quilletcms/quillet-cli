@@ -1,4 +1,5 @@
 import { must, type Api } from '../api/client.js'
+import { UsageError } from '../api/errors.js'
 import type { SyncScope } from '../config.js'
 import {
   canonical,
@@ -38,6 +39,15 @@ export const VERDICTS: Verdict[] = [
   'missing-local',
   'remote-new',
 ]
+
+/**
+ * How many documents one compare may carry, as the CMS's `sync/inputs.ts` sets it.
+ *
+ * Refused here rather than sent, because the CMS's answer is a 422 about an array
+ * length and this end knows what the array is: a working copy whose scope is too
+ * wide. The number is the CMS's, so the two disagreeing would be a bug.
+ */
+export const MAX_DIFF_DOCUMENTS = 5000
 
 /** One document's standing, with everything `push` and `pull` need to act on it. */
 export interface DiffEntry {
@@ -99,6 +109,14 @@ export async function diff(
     }
   })
   documents.sort((a, b) => a.key.localeCompare(b.key) || a.locale.localeCompare(b.locale))
+  if (documents.length > MAX_DIFF_DOCUMENTS) {
+    throw new UsageError(
+      `This working copy holds ${documents.length} documents and Quillet compares at most ` +
+        `${MAX_DIFF_DOCUMENTS} at a time. Narrow the sync scope — name the folders this ` +
+        'checkout manages rather than the whole project, or give an entry the one locale it ' +
+        'needs — and run this again.',
+    )
+  }
 
   const res = must(
     await api.POST('/api/v1/projects/{project}/envs/{env}/sync/diff', {

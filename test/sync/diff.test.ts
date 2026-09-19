@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
-import { diff } from '../../src/sync/diff.js'
+import { MAX_DIFF_DOCUMENTS, diff } from '../../src/sync/diff.js'
 import { contentHash } from '../../src/sync/layout.js'
 import { lockKey, type Lock } from '../../src/sync/lock.js'
 import { fakeApi, type Answer } from '../helpers/fake-api.js'
@@ -250,6 +250,18 @@ describe('diff', () => {
     const { api } = client(remote([['docs/gone', '# Gone', 1]]))
     const report = await diff(api, 'acme', 'main', dir, scope, lock)
     expect(report.entries.map((e) => [e.status, e.metaChanged])).toEqual([['missing-local', false]])
+  })
+
+  it('refuses a scope wider than the CMS compares, before sending anything', async () => {
+    const files: Record<string, string> = {}
+    for (let i = 0; i <= MAX_DIFF_DOCUMENTS; i++) files[`docs/p${i}.en-US.md`] = `# ${i}`
+    const dir = workingCopy(files)
+    const { api, calls } = client([])
+    await expect(diff(api, 'acme', 'main', dir, scope, {})).rejects.toThrow(
+      `holds ${MAX_DIFF_DOCUMENTS + 1} documents and Quillet compares at most ${MAX_DIFF_DOCUMENTS}`,
+    )
+    await expect(diff(api, 'acme', 'main', dir, scope, {})).rejects.toThrow(/Narrow the sync scope/)
+    expect(calls).toHaveLength(0)
   })
 
   it('refuses what the API refuses', async () => {
