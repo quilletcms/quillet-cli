@@ -53,11 +53,15 @@ export const publish: CommandGroup = {
           )
         }
 
-        // A blocker is a document the publish would refuse, so nothing is posted.
+        // A blocker names a document the publish would refuse — unless it is in this
+        // very batch. The CMS publishes a batch as one release, so a page and the
+        // component it inlines go live together; the per-key preflight cannot know
+        // that, and this is where the batch is known.
+        const batch = new Set(keys)
         const blocked = impacts.flatMap((impact) =>
-          impact.blockers.map(
-            (blocker) => `Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`,
-          ),
+          impact.blockers
+            .filter((blocker) => blocker.target === null || !batch.has(blocker.target))
+            .map((blocker) => `Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`),
         )
         if (blocked.length) throw new CliError(blocked.join('\n'))
 
