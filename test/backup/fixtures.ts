@@ -144,7 +144,11 @@ export interface FakeOptions {
   corruptAsset?: string
   /** A project that has a root `_index`; without this the fetch by key 404s, as most do. */
   rootIndex?: boolean
+  /** A folder holding nothing but its `_index`, which only a listing asked to include them names. */
+  emptyFolderIndex?: boolean
 }
+
+export const EMPTY_INDEX = 'empty/_index'
 
 /**
  * One project, two environments, two locales, three documents of two versions each and
@@ -152,7 +156,11 @@ export interface FakeOptions {
  * the walk had open at once.
  */
 export function backupFake(options: FakeOptions = {}) {
-  const keys = options.rootIndex ? [...KEYS, ROOT_INDEX] : KEYS
+  const keys = [
+    ...KEYS,
+    ...(options.rootIndex ? [ROOT_INDEX] : []),
+    ...(options.emptyFolderIndex ? [EMPTY_INDEX] : []),
+  ]
   let open = 0
   let peak = 0
   const yieldOnce = async () => {
@@ -178,7 +186,12 @@ export function backupFake(options: FakeOptions = {}) {
         return [200, { items: [{ name: 'hero', version: 1, publishedVersion: 1, documents: 1 }] }]
       }
       if (kind === 'documents' && key === '') {
-        return [200, { items: [documentView(LISTED, locale)], nextCursor: null }]
+        // The listing hides every `_index` unless asked to include them (a backup asks).
+        const items = [documentView(LISTED, locale)]
+        if (options.emptyFolderIndex && url.searchParams.get('includeIndex') === 'true') {
+          items.push(documentView(EMPTY_INDEX, locale))
+        }
+        return [200, { items, nextCursor: null }]
       }
       if (kind === 'documents') {
         await yieldOnce()

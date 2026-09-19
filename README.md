@@ -160,8 +160,7 @@ including folder settings and components, every version with its body, and every
 verified against the sha256 the API answered. The format is a frozen version 1 archive, and two
 backups of an unchanged project are byte-identical apart from `createdAt`.
 
-One gap, and it is the API's rather than this tool's: a content folder that holds only its own
-`_index` and no document in any locale cannot be discovered through the API and is not archived.
+A folder that holds nothing but its `_index` is archived too: the backup asks the listing to include folder settings, which the dashboard's own listing hides.
 
 API keys and members are **not** exported: they are managed on the dashboard, and the manifest's
 `skipped` list says so.
