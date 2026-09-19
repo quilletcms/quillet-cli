@@ -103,7 +103,9 @@ Some details worth knowing before you reach for `--help`:
   `content` commands; `schemas get|put|delete` is sugar over `_schemas/`.
 - `content restore <key> <version>` takes the version as a **positional argument** —
   `--version` belongs to the program itself.
-- `publish` shows what else changes before it asks; `--impact` prints that and stops.
+- `publish` shows what else changes before it asks; `--impact` prints that and stops. Publishing
+  one document, what its preflight would refuse is refused before anything is sent; in a batch the
+  preflight warns and the publish decides, since the batch is validated as one release.
 - `content translations <key>` says how complete every locale is, `content work-queue` lists what
   is unfinished, and `content review <key> --locale de-DE` records that a translation was read.
 - `assets upload --folder` takes a folder id or a `/`-separated path of folder names.

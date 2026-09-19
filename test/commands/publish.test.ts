@@ -160,6 +160,42 @@ describe('publish', () => {
       '/api/v1/projects/acme/envs/main/publish-impact/pages/home',
     ])
   })
+  it('lets a batch through whose new schema drops a dependency the old one named', async () => {
+    // The published `page` schema typed `hero` as a reference to components/hero,
+    // which is unpublished; the schema in this batch makes it a plain object. The
+    // per-key preflight measures the page against the old schema and names the
+    // component, but the CMS validates the batch against the schema in it.
+    const oldRule = {
+      problems: { 'content.hero': 'Publish "components/hero" first.' },
+      blockers: [
+        {
+          path: 'content.hero',
+          message: 'Publish "components/hero" first.',
+          target: 'components/hero',
+        },
+      ],
+    }
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/publish-impact/*': ({ path }) => {
+        const key = path.split('/publish-impact/')[1]
+        return [200, key === 'pages/home' ? impact(key, oldRule) : impact(key)]
+      },
+      'POST /api/v1/projects/acme/envs/main/publish': () => [
+        200,
+        { results: [result('_schemas/page'), result('pages/home')] },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['publish', '_schemas/page', 'pages/home'], io, [publish])).toBe(0)
+    expect(calls.at(-1)?.path).toBe('/api/v1/projects/acme/envs/main/publish')
+    expect(stderrOf(io)).toContain('Publish "components/hero" first.')
+
+    // Alone, the same blocker still refuses before the POST.
+    const alone = fakeIo({ env, fetch })
+    const before = calls.length
+    expect(await run(['publish', 'pages/home'], alone, [publish])).toBe(1)
+    expect(calls.slice(before).some((c) => c.path.endsWith('/publish'))).toBe(false)
+  })
   it('asks on a terminal and takes --yes, and prints one JSON document under --json', async () => {
     const { fetch } = fakeApi({
       'GET /api/v1/projects/acme/envs/main/publish-impact/*': () => [200, impact('docs/intro')],
