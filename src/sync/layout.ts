@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -8,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { CliError, UsageError } from '../api/errors.js'
 import type { SyncScope } from '../config.js'
 
@@ -323,6 +324,26 @@ export function normaliseMeta(meta: Meta | null): Meta | null {
   return Object.keys(out).length ? out : null
 }
 
+/**
+ * Refuses a `path` with a symbolic link anywhere between `contentDir` and its leaf.
+ *
+ * `writeFileSync` follows a link, and the scan does not list one, so a checked-out
+ * `intro.en-US.md -> ~/.ssh/config` would look like absent local content that a pull
+ * writes — at the other end of the link. `contentDir` itself may be a link: that is
+ * the operator's own choice, not the working tree's.
+ */
+export function assertNoLink(contentDir: string, path: string): void {
+  const stop = resolve(contentDir)
+  for (let at = resolve(path); at !== stop; at = dirname(at)) {
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new CliError(
+        `${at} is a symbolic link; Quillet writes only regular files under ${stop}`,
+      )
+    }
+    if (dirname(at) === at) break
+  }
+}
+
 /** Writes one document and its sidecar, and answers the path it wrote. */
 export function writeDoc(
   contentDir: string,
@@ -340,9 +361,11 @@ export function writeDoc(
     )
   }
   const path = pathFor(contentDir, key, locale, type)
+  const metaPath = metaPathFor(contentDir, key, locale)
+  assertNoLink(contentDir, path)
+  assertNoLink(contentDir, metaPath)
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, type === 'json' ? JSON.stringify(body, null, 2) + '\n' : (body as string))
-  const metaPath = metaPathFor(contentDir, key, locale)
   const fields = normaliseMeta(meta)
   if (fields) writeFileSync(metaPath, JSON.stringify(fields, null, 2) + '\n')
   else rmSync(metaPath, { force: true })
