@@ -57,13 +57,24 @@ export const publish: CommandGroup = {
         // very batch. The CMS publishes a batch as one release, so a page and the
         // component it inlines go live together; the per-key preflight cannot know
         // that, and this is where the batch is known.
+        //
+        // A blocker that names no document is about this one's own body or schema,
+        // and a batch of more than one may carry what satisfies it — the schema
+        // itself, or a changed schema the body is valid under — which no target
+        // could express. The publish is the authority on that; here it is a warning.
         const batch = new Set(keys)
-        const blocked = impacts.flatMap((impact) =>
-          impact.blockers
-            .filter((blocker) => blocker.target === null || !batch.has(blocker.target))
-            .map((blocker) => `Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`),
-        )
-        if (blocked.length) throw new CliError(blocked.join('\n'))
+        const refused: string[] = []
+        const advisory: string[] = []
+        for (const impact of impacts) {
+          for (const blocker of impact.blockers) {
+            if (blocker.target !== null && batch.has(blocker.target)) continue
+            const line = `Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`
+            if (blocker.target === null && keys.length > 1) advisory.push(line)
+            else refused.push(line)
+          }
+        }
+        if (refused.length) throw new CliError(refused.join('\n'))
+        for (const line of advisory) ctx.out.warn(`${line} — unless this batch supplies it.`)
 
         const lines = impactLines(impacts)
         const truncated = impacts.some((impact) => impact.affectsTruncated)
