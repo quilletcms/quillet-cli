@@ -332,7 +332,7 @@ export function normaliseMeta(meta: Meta | null): Meta | null {
  * writes — at the other end of the link. `contentDir` itself may be a link: that is
  * the operator's own choice, not the working tree's.
  */
-export function assertNoLink(contentDir: string, path: string): void {
+function assertNoLink(contentDir: string, path: string): void {
   const stop = resolve(contentDir)
   for (let at = resolve(path); at !== stop; at = dirname(at)) {
     if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
