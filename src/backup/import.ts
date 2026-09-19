@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib'
 import { must, type Api } from '../api/client.js'
-import { CliError, errorFromEnvelope } from '../api/errors.js'
+import { CliError } from '../api/errors.js'
 import type { components, paths } from '../api/schema.js'
 import {
   type ArchiveReader,
@@ -23,14 +23,6 @@ type StageBody = NonNullable<
 /** Four bodies in flight, as spec §8.3 sets it. */
 const IN_FLIGHT = 4
 
-/**
- * A well-formed id no import will ever have: what `hasImportRoute` asks about.
- *
- * Twenty-four hex characters, so the route's own `:importId` parsing is what
- * answers rather than a validation refusal about the shape of the id.
- */
-export const PROBE_ID = 'aaaaaaaaaaaaaaaaaaaaaaaa'
-
 /** What the archive's environments become on the wire, and what they came from. */
 export interface StagedEnvironment {
   /** The environment directory inside the archive. */
@@ -43,29 +35,6 @@ export interface StagedEnvironment {
 export interface StagedArchive {
   staged: ImportStagedView
   environments: StagedEnvironment[]
-}
-
-/**
- * Whether this CMS has the import route at all (spec §8.3).
- *
- * `GET …/import/<a well-formed id nothing holds>`: a CMS that has the route
- * answers 404 in this API's envelope, because the id names no import. One that
- * does not answers 404 without an envelope, or 405 — a route table that has
- * never heard of `/import`. Anything else is this API talking, so it is
- * raised: a 403 here means the credential is short of a scope, which is worth
- * saying rather than reporting as an old CMS.
- */
-export async function hasImportRoute(api: Api, project: string): Promise<boolean> {
-  const result = await api.GET('/api/v1/projects/{project}/import/{importId}', {
-    params: { path: { project, importId: PROBE_ID } },
-  })
-  if (result.response.ok) return true
-  if (result.response.status === 405) return false
-  if (result.response.status === 404) {
-    const body = result.error as { error?: unknown } | undefined
-    return Boolean(body && typeof body === 'object' && typeof body.error === 'string')
-  }
-  throw errorFromEnvelope(result.response.status, result.error)
 }
 
 /** Every archived document of one environment, in the archive's own order. */
