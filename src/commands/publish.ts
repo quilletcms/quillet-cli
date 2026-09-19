@@ -53,32 +53,28 @@ export const publish: CommandGroup = {
           )
         }
 
-        // A blocker names a document the publish would refuse — unless it is in this
-        // very batch. The CMS publishes a batch as one release, so a page and the
-        // component it inlines go live together; the per-key preflight cannot know
-        // that, and this is where the batch is known.
-        //
-        // A blocker that names no document is about this one's own body or schema,
-        // and a batch of more than one may carry what satisfies it — the schema
-        // itself, or a changed schema the body is valid under — which no target
-        // could express. The publish is the authority on that; here it is a warning.
+        // A blocker names what the publish of this one document would refuse. In a
+        // batch that is advice, not a verdict: the CMS publishes a batch as one
+        // release, and what one document's preflight refuses another may supply — the
+        // component it inlines, the schema it is bound to, or a changed schema or
+        // folder setting under which the old refusal no longer applies. The per-key
+        // preflight measures against what is published today and cannot see any of
+        // that, so for a batch it warns and the publish decides. A document published
+        // alone has nothing beside it that could change the answer, so it is refused
+        // here, before the POST, as it always was.
         const batch = new Set(keys)
-        const refused: string[] = []
-        const advisory: string[] = []
-        for (const impact of impacts) {
-          for (const blocker of impact.blockers) {
-            if (blocker.target !== null && batch.has(blocker.target)) continue
-            if (blocker.target === null && keys.length > 1) {
-              // Not "cannot publish": it may well publish, and the sentence must not
-              // read as a failure on a run that then succeeds.
-              advisory.push(`${impact.key}: ${blocker.message} The batch may supply it.`)
-            } else {
-              refused.push(`Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`)
-            }
-          }
-        }
-        if (refused.length) throw new CliError(refused.join('\n'))
-        for (const line of advisory) ctx.out.warn(line)
+        const advisory = keys.length > 1
+        const warnings = impacts.flatMap((impact) =>
+          impact.blockers
+            .filter((blocker) => blocker.target === null || !batch.has(blocker.target))
+            .map((blocker) =>
+              advisory
+                ? `${impact.key}: ${blocker.message} The batch may supply it.`
+                : `Cannot publish ${blocker.target ?? impact.key}: ${blocker.message}`,
+            ),
+        )
+        if (warnings.length && !advisory) throw new CliError(warnings.join('\n'))
+        for (const line of warnings) ctx.out.warn(line)
 
         const lines = impactLines(impacts)
         const truncated = impacts.some((impact) => impact.affectsTruncated)
