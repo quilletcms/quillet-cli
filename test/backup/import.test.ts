@@ -147,7 +147,7 @@ describe('quillet restore, through the import route', () => {
     const archive = await archiveFile()
     const fake = importFake({ reused: ['as1'] })
     const io = fakeIo({ env: into, fetch: fake.fetch, isTTY: true, confirms: [true] })
-    expect(await run(['restore', archive], io, [backup])).toBe(0)
+    expect(await run(['restore', archive, '--env', 'main'], io, [backup])).toBe(0)
     expect(io.prompts).toEqual(['Restore into target: main?'])
     expect(stdoutOf(io)).toContain('1 asset to upload, 1 already held; main → main (6 documents)')
     expect(stdoutOf(io)).toContain(
@@ -161,7 +161,7 @@ describe('quillet restore, through the import route', () => {
     const archive = await archiveFile()
     const fake = importFake()
     const io = fakeIo({ env: into, fetch: fake.fetch })
-    expect(await run(['restore', archive, '--dry-run'], io, [backup])).toBe(0)
+    expect(await run(['restore', archive, '--env', 'main', '--dry-run'], io, [backup])).toBe(0)
     expect(stdoutOf(io)).toBe('2 assets to upload, 0 already held; main → main (6 documents)\n')
     expect(fake.store.aborted).toBe(true)
     expect(fake.store.commits).toBe(0)
@@ -172,7 +172,9 @@ describe('quillet restore, through the import route', () => {
     const archive = await archiveFile()
     const fake = importFake({ reused: ['as1'] })
     const io = fakeIo({ env: into, fetch: fake.fetch })
-    expect(await run(['restore', archive, '--dry-run', '--json'], io, [backup])).toBe(0)
+    expect(
+      await run(['restore', archive, '--env', 'main', '--dry-run', '--json'], io, [backup]),
+    ).toBe(0)
     expect(JSON.parse(stdoutOf(io))).toEqual({
       id: 'im1',
       expiresAt: '2026-09-18T13:00:00.000Z',
@@ -231,10 +233,12 @@ describe('quillet restore, through the import route', () => {
     expect(stderrOf(io)).toContain('--publish is only for --as-drafts')
   })
 
-  it('with no target it restores every archived environment into its own', async () => {
+  it('with no --env it restores every archived environment into its own', async () => {
     const archive = await archiveFile()
     const fake = importFake()
-    const io = fakeIo({ env: { ...into, QUILLET_ENV: '' }, fetch: fake.fetch })
+    // `QUILLET_ENV` names the environment the rest of the CLI works in and says
+    // nothing about a restore: only the flag narrows one.
+    const io = fakeIo({ env: into, fetch: fake.fetch })
     expect(await run(['restore', archive, '--yes'], io, [backup])).toBe(0)
     expect(fake.store.committed).toEqual(['main', 'staging'])
   })
@@ -242,7 +246,7 @@ describe('quillet restore, through the import route', () => {
   it('names the environments the target project has not got, and exits 2 before staging', async () => {
     const archive = await archiveFile()
     const fake = importFake({ environments: ['main'] })
-    const io = fakeIo({ env: { ...into, QUILLET_ENV: '' }, fetch: fake.fetch })
+    const io = fakeIo({ env: into, fetch: fake.fetch })
     expect(await run(['restore', archive, '--yes'], io, [backup])).toBe(2)
     expect(stderrOf(io)).toContain('target has no environment staging — it has main')
     expect(fake.store.staged).toBe(null)
