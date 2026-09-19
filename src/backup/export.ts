@@ -69,6 +69,9 @@ export async function pool<T, R>(
   return results
 }
 
+/** The settings document of a folder — the root's is `_index` on its own. */
+const INDEX = '_index'
+
 /** Every folder an ordered set of keys implies: `a/b/c` implies `a` and `a/b`. */
 export function foldersOf(keys: Iterable<string>): string[] {
   const found = new Set<string>()
@@ -164,7 +167,11 @@ export async function exportProject(
     )
     const byKey: Array<{ key: string; locale: string }> = []
     for (const key of [
-      ...foldersOf([...views.values()].map((v) => v.key)).map((folder) => `${folder}/_index`),
+      // The root's own settings document. No key implies it — `foldersOf` yields a
+      // folder only for a key with a slash in it — so it is named outright, and the
+      // 404-tolerant fetch below is what a project without one answers with.
+      INDEX,
+      ...foldersOf([...views.values()].map((v) => v.key)).map((folder) => `${folder}/${INDEX}`),
       ...schemas.items.map((schema) => `_schemas/${schema.name}`),
     ]) {
       for (const locale of projectView.locales) {

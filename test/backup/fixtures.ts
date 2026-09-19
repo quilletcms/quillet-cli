@@ -20,6 +20,8 @@ export const ENVS = ['main', 'staging']
 /** One document the listing answers, one `_index` it hides, one `_schemas/` component. */
 export const LISTED = 'docs/intro'
 export const INDEX = 'docs/_index'
+/** The project's own settings document, which no other key implies. */
+export const ROOT_INDEX = '_index'
 export const COMPONENT = '_schemas/hero'
 export const KEYS = [LISTED, INDEX, COMPONENT]
 
@@ -133,6 +135,8 @@ const versionView = (env: string, key: string, locale: string, number: number): 
 export interface FakeOptions {
   /** Answer the asset bytes with something that does not match the archived sha256. */
   corruptAsset?: string
+  /** A project that has a root `_index`; without this the fetch by key 404s, as most do. */
+  rootIndex?: boolean
 }
 
 /**
@@ -141,6 +145,7 @@ export interface FakeOptions {
  * the walk had open at once.
  */
 export function backupFake(options: FakeOptions = {}) {
+  const keys = options.rootIndex ? [...KEYS, ROOT_INDEX] : KEYS
   let open = 0
   let peak = 0
   const yieldOnce = async () => {
@@ -170,12 +175,12 @@ export function backupFake(options: FakeOptions = {}) {
       }
       if (kind === 'documents') {
         await yieldOnce()
-        if (!KEYS.includes(key)) return [404, { error: 'not_found', message: `No ${key}` }]
+        if (!keys.includes(key)) return [404, { error: 'not_found', message: `No ${key}` }]
         return [200, documentView(key, locale)]
       }
       if (kind === 'versions') {
         await yieldOnce()
-        if (!KEYS.includes(key)) return [404, { error: 'not_found', message: `No ${key}` }]
+        if (!keys.includes(key)) return [404, { error: 'not_found', message: `No ${key}` }]
         // Two pages, newest first, so the walk has to follow the cursor.
         return url.searchParams.get('cursor')
           ? [200, { items: [versionView(env, key, locale, 1)], nextCursor: null }]
