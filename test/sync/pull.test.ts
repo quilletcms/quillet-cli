@@ -310,6 +310,31 @@ describe('pull', () => {
     })
   })
 
+  it('adopts content with no lock: a first pull writes the sidecar rather than conflicting', async () => {
+    // A working copy someone checked out, or a lock written before `meta` was recorded:
+    // there is nothing to have changed from, so the server's metadata is simply taken.
+    const dir = workingCopy({ 'docs/fresh.en-US.json': '{\n  "a": 1\n}\n' })
+    const { api } = server([
+      {
+        key: 'docs/fresh',
+        locale: 'en-US',
+        type: 'json',
+        content: { a: 1 },
+        version: 7,
+        title: 'Fresh',
+      },
+    ])
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
+    expect(out.kept).toEqual([])
+    expect(out.written).toEqual([join(dir, 'docs', 'fresh.en-US.json')])
+    expect(JSON.parse(read(dir, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'Fresh' })
+    expect(out.lock[lockKey('docs/fresh', 'en-US')]).toEqual({
+      version: 7,
+      hash: contentHash({ a: 1 }),
+      meta: { title: 'Fresh' },
+    })
+  })
+
   it('keeps a sidecar edited locally when the body has not changed, and reports it', async () => {
     const dir = workingCopy({
       'docs/fresh.en-US.json': '{\n  "a": 1\n}\n',
