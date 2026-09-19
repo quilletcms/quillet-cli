@@ -113,13 +113,19 @@ export function documentPath(env: string, key: string, locale: string): string {
 /**
  * A `.tgz` is staged and unpacked under `os.tmpdir()`, and what lands there is a full
  * plain copy of the archive — private bytes included. Every one is tracked so that
- * `finish` and `close` can remove it, and so that a run that never reaches either (a
- * failed pack, a Ctrl-C) still does not leave the copy behind.
+ * `finish` and `close` remove it, and so that a run that ends before either of those
+ * but still returns through Node — a failed pack, a thrown command — does not leave
+ * the copy behind.
+ *
+ * A signal does not come back through Node: `process.on('exit')` does not run on
+ * SIGINT, so a Ctrl-C mid-backup leaves whatever was being built. That is why a
+ * directory backup builds in a `.partial` beside its target rather than in place —
+ * the leftover is named, obvious, and safe to delete.
  */
 const scratchDirs = new Set<string>()
 let sweeping = false
 
-/** Remembers `dir` so that a run that never reaches `finish` or `close` still removes it. */
+/** Remembers `dir` so that a run returning through Node without `finish` removes it. */
 function track(dir: string): string {
   scratchDirs.add(dir)
   if (!sweeping) {
@@ -144,8 +150,9 @@ async function scratch(what: string): Promise<string> {
 
 /**
  * Where a directory backup is built: beside its target, so the finished tree can be
- * renamed into place on the same filesystem, and named so that a stray one is
- * recognisable.
+ * renamed into place on the same filesystem, and named `<target>.<hex>.partial` so
+ * that one left by a Ctrl-C — which no exit handler gets to clean up — says what it
+ * is and can simply be deleted.
  */
 async function partial(target: string): Promise<string> {
   const dir = `${target}.${randomBytes(4).toString('hex')}.partial`
