@@ -14,11 +14,14 @@ const opts = (fetch: typeof globalThis.fetch) => ({
 describe('createApi', () => {
   it('sends basic auth and a user agent, and must() unwraps data', async () => {
     const { fetch, calls } = fakeApi({
-      'GET /api/v1/auth/me': () => [200, { id: 'u1', email: 'a@b.c', name: 'A' }],
+      'GET /api/v1/auth/me': () => [
+        200,
+        { id: 'u1', email: 'a@b.c', name: 'A', kind: 'user', via: 'token' },
+      ],
     })
     const api = createApi(opts(fetch))
     const me = must(await api.GET('/api/v1/auth/me'))
-    expect(me.email).toBe('a@b.c')
+    expect(me.kind === 'user' && me.email).toBe('a@b.c')
     expect(calls[0].headers.get('authorization')).toBe(
       `Basic ${Buffer.from('qk_1:qs_1').toString('base64')}`,
     )
