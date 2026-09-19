@@ -10,6 +10,7 @@ import {
   type ConfigFlags,
 } from './config.js'
 import { resolveCredential } from './credentials.js'
+import { describe, describeRoot, findCommand, longNames } from './help.js'
 import type { Io } from './io.js'
 import { Printer } from './output.js'
 
@@ -44,7 +45,7 @@ export interface CommandGroup {
  * The flags every command accepts (spec §6). They carry no default, so the value
  * found nearest the command the person typed wins in `flagsOf`.
  */
-const globalOptions = () => [
+export const globalOptions = () => [
   new Option('--api-url <url>', 'the CMS to talk to'),
   new Option('--project <slug>', 'the project to work in'),
   new Option('--env <key>', 'the environment to work in'),
@@ -138,6 +139,35 @@ function context(io: Io, flags: GlobalFlags): Context {
   return ctx
 }
 
+/**
+ * `quillet help [names...]`, in place of the help command commander offers: the same
+ * prose as `--help`, and under `--json` the command tree as one document, so a script
+ * or a model can read the surface off the tool rather than out of the README.
+ *
+ * It answers from the program commander has already built: no config file, no
+ * credential, nothing to sign in for.
+ */
+function registerHelp(program: Command, io: Io): void {
+  program
+    .command('help [names...]')
+    .description('show help for a command; --json describes the tree')
+    .action((names: string[], _options: unknown, command: Command) => {
+      const target = names.length === 0 ? program : findCommand(program, names)
+      if (!target) throw new UsageError(`unknown command '${names.join(' ')}'`)
+      // `--json` counts wherever it was typed: `quillet --json help` as much as
+      // `quillet help --json`, which is what walking the parents gives.
+      if (!flagsOf(command).json) {
+        target.outputHelp()
+        return
+      }
+      const document =
+        target === program
+          ? describeRoot(program, globalOptions(), io.version)
+          : describe(target, longNames(globalOptions()))
+      new Printer(io, { json: true, quiet: false, color: false }).json(document)
+    })
+}
+
 /** Parses `argv`, runs the command, and answers with the exit code (spec §5.3). */
 export async function run(argv: string[], io: Io, groups?: CommandGroup[]): Promise<number> {
   // Under --json the answer is JSON on stderr, so commander's own prose is held back
@@ -146,6 +176,8 @@ export async function run(argv: string[], io: Io, groups?: CommandGroup[]): Prom
   const program = new Command('quillet')
     .description('The Quillet CMS command line')
     .version(io.version, '-V, --version')
+    // `help` is this CLI's own below, so that `--json` describes the tree.
+    .helpCommand(false)
     .exitOverride()
     .configureOutput({
       writeOut: (s) => io.stdout(s),
@@ -174,6 +206,7 @@ export async function run(argv: string[], io: Io, groups?: CommandGroup[]): Prom
     },
   })
   for (const group of list) group.register(program, lazy)
+  registerHelp(program, io)
   addGlobalOptions(program)
 
   try {

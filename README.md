@@ -200,6 +200,16 @@ object for a composite one (`diff`, `push`, `backup`), and nothing else — prog
 to stderr. An error under `--json` is `{ "error": …, "message": …, "fields": …, "hint": <optional, e.g. the personal-token sentence> }` on stderr.
 `--quiet` drops the summary line; `--verbose` logs each request's method, path and status.
 
+`quillet help --json` describes the command tree itself rather than a result: every command with
+its arguments, its own options, and the nine global flags listed once at the root beside the
+version, so a script or a model can read the surface without parsing prose. `quillet help <name>`
+scopes it to one group or command (`quillet help content put --json`), and without `--json` it
+prints the same help `--help` does.
+
+```sh
+quillet help --json | jq '.commands[] | .name'
+```
+
 | Code | Meaning                                                                                     |
 | ---- | ------------------------------------------------------------------------------------------- |
 | 0    | done                                                                                        |
