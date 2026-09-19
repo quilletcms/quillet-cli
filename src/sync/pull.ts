@@ -1,5 +1,5 @@
 import { rmSync } from 'node:fs'
-import { must, type Api } from '../api/client.js'
+import { keyPath, must, type Api } from '../api/client.js'
 import { CliError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { SyncScope } from '../config.js'
@@ -42,6 +42,9 @@ async function getDocument(
 ): Promise<DocumentView | null> {
   const result = await api.GET('/api/v1/projects/{project}/envs/{env}/documents/{key}', {
     params: { path: { project, env, key }, query: { locale } },
+    // A key's slashes are path separators, not data: the shared serializer is what
+    // every other call site uses, and `docs/intro` must not go up as `docs%2Fintro`.
+    pathSerializer: keyPath,
   })
   // A folder with no `_index`, or a component with no document of its own: not an error.
   if (result.response.status === 404) return null
