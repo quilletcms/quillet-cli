@@ -95,21 +95,27 @@ export function folderPaths(folders: FolderView[]): Map<string, string> {
   return paths
 }
 
+/** Every environment the archive holds a documents directory for, sorted. */
+export async function archiveEnvs(reader: ArchiveReader): Promise<string[]> {
+  return [
+    ...new Set((await reader.list('envs/')).map((path) => path.split('/')[1]).filter(Boolean)),
+  ].sort()
+}
+
 /**
- * The archive holds one directory of documents per environment; a restore writes one.
- * The target's key names the environment to take when the archive has it — restoring
- * `main` into `main` — and the archive's default environment otherwise.
+ * The archive holds one directory of documents per environment; a restore into a
+ * named target writes one. The target's key names the environment to take when the
+ * archive has it — restoring `main` into `main` — and the archive's default
+ * environment otherwise.
  */
-async function sourceEnv(env: string, reader: ArchiveReader): Promise<string> {
-  const present = new Set(
-    (await reader.list('envs/')).map((path) => path.split('/')[1]).filter(Boolean),
-  )
-  if (present.has(env)) return env
+export async function archiveEnvFor(env: string, reader: ArchiveReader): Promise<string> {
+  const present = await archiveEnvs(reader)
+  if (present.includes(env)) return env
   const environments = await reader
     .json<EnvironmentView[]>('environments.json')
     .catch(() => [] as EnvironmentView[])
   const fallback =
-    environments.find((e) => e.isDefault && present.has(e.key))?.key ?? [...present].sort()[0]
+    environments.find((e) => e.isDefault && present.includes(e.key))?.key ?? present[0]
   if (!fallback) throw new CliError('The archive holds no environment to restore.')
   return fallback
 }
@@ -163,7 +169,7 @@ export async function planRestore(
     .filter(Boolean)
     .sort()
 
-  const from = await sourceEnv(env, reader)
+  const from = await archiveEnvFor(env, reader)
   const documents: PlannedDocument[] = []
   for (const path of await reader.list(`envs/${from}/documents/`)) {
     const archivedDocument = await reader.json<ArchivedDocument>(path)
@@ -227,7 +233,7 @@ const batches = <T>(items: T[], size: number): T[][] => {
  * `_io` is the world the interface hands every step of a restore; nothing here reaches
  * the network outside the typed client, so it is not read.
  */
-export async function restore(
+export async function restoreAsDrafts(
   api: Api,
   _io: Pick<Io, 'fetch'>,
   project: string,

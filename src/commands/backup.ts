@@ -1,9 +1,19 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { openReader, openWriter } from '../backup/archive.js'
+import { must } from '../api/client.js'
+import { CliError, DecisionError, UsageError } from '../api/errors.js'
+import { openReader, openWriter, type ArchiveReader } from '../backup/archive.js'
 import { exportProject } from '../backup/export.js'
-import { LOSSY, planRestore, restore } from '../backup/restore.js'
-import type { CommandGroup } from '../main.js'
+import {
+  abort,
+  commit,
+  hasImportRoute,
+  stage,
+  uploadNeeded,
+  type ImportCommitView,
+} from '../backup/import.js'
+import { archiveEnvs, LOSSY, planRestore, restoreAsDrafts } from '../backup/restore.js'
+import type { Context, CommandGroup } from '../main.js'
 
 /** Four requests in flight, as spec §8.2 sets it. */
 const IN_FLIGHT = 4
@@ -15,7 +25,150 @@ export function stamp(now: Date): string {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-/** `backup` and the lossy `restore` of spec §8. */
+/** What a CMS too old for a full-fidelity restore is told (spec §8.3). */
+export const NO_IMPORT_ROUTE =
+  'This Quillet has no import route, so an archive cannot be restored with its version ' +
+  'history, asset ids and timestamps. Pass --as-drafts to recreate the newest version of ' +
+  'each document instead.'
+
+/** One line per document the schemas now in force refuse (spec §8.3). */
+function sayWarnings(ctx: Context, view: ImportCommitView): void {
+  for (const warning of view.warnings) {
+    const fields = Object.entries(warning.errors)
+      .map(([field, message]) => `${field}: ${message}`)
+      .join('; ')
+    ctx.out.warn(`${warning.env} ${warning.key} (${warning.locale}) ${fields}`)
+  }
+}
+
+/**
+ * Every archive environment has to exist in the target project before anything is
+ * staged, so a restore of four environments into a project missing one of them is a
+ * usage error rather than a refusal half way through (spec §8.3).
+ */
+async function assertEnvironments(ctx: Context, reader: ArchiveReader): Promise<void> {
+  const wanted = await archiveEnvs(reader)
+  if (wanted.length === 0) throw new CliError('The archive holds no environment to restore.')
+  const held = must(
+    await ctx.api().GET('/api/v1/projects/{project}/environments', {
+      params: { path: { project: ctx.project() } },
+    }),
+  ).map((environment) => environment.key)
+  const missing = wanted.filter((key) => !held.includes(key))
+  if (missing.length > 0) {
+    throw new UsageError(
+      `${ctx.project()} has no environment ${missing.join(', ')} — it has ${held.join(', ')}. ` +
+        'Create them, or name one target with --env.',
+    )
+  }
+}
+
+/** The lossy restore of spec §8.3.1, behind `--as-drafts`. */
+async function asDrafts(
+  ctx: Context,
+  reader: ArchiveReader,
+  options: { publish?: boolean; dryRun?: boolean },
+): Promise<void> {
+  const api = ctx.api()
+  const project = ctx.project()
+  // The target environment is the global --env; the archive's own is chosen from it.
+  const env = ctx.env()
+  const plan = await planRestore(api, project, env, reader)
+
+  const uploads = plan.assets.filter((asset) => asset.action === 'upload').length
+  const publishing = options.publish
+    ? plan.documents.filter((document) => document.published).length
+    : 0
+  const outline =
+    `${uploads} assets to upload, ${plan.assets.length - uploads} to reuse; ` +
+    `${plan.documents.length} documents to create or update; publish ${publishing}`
+  if (!ctx.flags.json) ctx.io.stdout(`${outline}\n${LOSSY}\n`)
+  if (options.dryRun) {
+    if (ctx.flags.json) ctx.out.json(plan)
+    return
+  }
+
+  await ctx.confirm(`Restore into ${project}/${env}?`)
+  const counts = await restoreAsDrafts(api, ctx.io, project, env, reader, plan, {
+    publish: options.publish === true,
+    progress: (line) => ctx.out.progress(line),
+  })
+  ctx.out.done(
+    `Restored into ${project}/${env}: ${counts.created} created, ${counts.updated} updated, ` +
+      `${counts.unchanged} unchanged, ${plural(counts.uploaded, 'asset')} uploaded, ` +
+      `${counts.reused} reused, ${counts.published} published.`,
+    counts,
+  )
+}
+
+/**
+ * The full-fidelity restore of spec §8.3: the archive is staged in one gzipped body,
+ * the asset bytes it needs go up four at a time, and one commit writes every
+ * environment with its version numbers, hashes, messages, authors, timestamps and
+ * publish pointers as they were.
+ */
+async function throughImport(
+  ctx: Context,
+  reader: ArchiveReader,
+  options: { dryRun?: boolean },
+): Promise<void> {
+  const api = ctx.api()
+  const project = ctx.project()
+  // A named target restores one archive environment into it; without one, every
+  // environment in the archive goes into the environment of its own name.
+  const target = ctx.config().env
+  if (!(await hasImportRoute(api, project))) throw new CliError(NO_IMPORT_ROUTE)
+  if (!target) await assertEnvironments(ctx, reader)
+
+  const { staged, environments } = await stage(api, project, reader, { env: target })
+  const needed = staged.assets.needed.length
+  const outline =
+    `${plural(needed, 'asset')} to upload, ${staged.assets.reused.length} already held; ` +
+    environments.map((e) => `${e.from} → ${e.into} (${plural(e.documents, 'document')})`).join(', ')
+  if (!ctx.flags.json) ctx.io.stdout(`${outline}\n`)
+  if (options.dryRun) {
+    // Nothing was written, and the staged rows do not wait an hour to be swept.
+    await abort(api, project, staged.id)
+    if (ctx.flags.json) {
+      ctx.out.json({
+        id: staged.id,
+        expiresAt: staged.expiresAt,
+        assets: staged.assets,
+        environments,
+      })
+    }
+    return
+  }
+
+  try {
+    await ctx.confirm(`Restore into ${project}: ${environments.map((e) => e.into).join(', ')}?`)
+  } catch (refused) {
+    await abort(api, project, staged.id)
+    throw refused
+  }
+
+  const { sent, skipped } = await uploadNeeded(api, project, staged.id, reader, {
+    progress: (line) => ctx.out.progress(line),
+  })
+  const { status, view } = await commit(api, project, staged.id)
+  sayWarnings(ctx, view)
+  const { documents, versions, assets, published } = view.counts
+  ctx.out.done(
+    `Restored into ${project}/${view.committed.join(', ')}: ${plural(documents, 'document')}, ` +
+      `${plural(versions, 'version')}, ${plural(assets, 'asset')} written, ` +
+      `${plural(sent, 'file')} uploaded, ${published} published.`,
+    { ...view, uploaded: sent, alreadyReceived: skipped, reused: staged.assets.reused },
+  )
+  if (status === 207) {
+    throw new DecisionError(
+      `Some environments were not written: ${(view.failed ?? [])
+        .map((failure) => `${failure.env} (${failure.error})`)
+        .join('; ')}`,
+    )
+  }
+}
+
+/** `backup` and `restore` of spec §8. */
 export const backup: CommandGroup = {
   register(program, ctx) {
     program
@@ -63,47 +216,32 @@ export const backup: CommandGroup = {
 
     program
       .command('restore')
-      .description('recreate an archive’s content in this project and environment')
+      .description('put an archive back into this project')
       .argument('<archive>', 'the directory or .tgz a backup wrote')
-      .option('--publish', 'publish every document the archive had published')
+      .option('--as-drafts', 'recreate the newest version of each document, losing the history')
+      .option('--publish', 'publish every document the archive had published; --as-drafts only')
       .option('--dry-run', 'print the plan and stop')
-      .action(async (archive: string, options: { publish?: boolean; dryRun?: boolean }) => {
-        const api = ctx.api()
-        const project = ctx.project()
-        // The target environment is the global --env; the archive's own is chosen from it.
-        const env = ctx.env()
-        const reader = await openReader(resolve(ctx.io.cwd, archive))
-        try {
-          const plan = await planRestore(api, project, env, reader)
-
-          const uploads = plan.assets.filter((asset) => asset.action === 'upload').length
-          const publishing = options.publish
-            ? plan.documents.filter((document) => document.published).length
-            : 0
-          const outline =
-            `${uploads} assets to upload, ${plan.assets.length - uploads} to reuse; ` +
-            `${plan.documents.length} documents to create or update; publish ${publishing}`
-          if (!ctx.flags.json) ctx.io.stdout(`${outline}\n${LOSSY}\n`)
-          if (options.dryRun) {
-            if (ctx.flags.json) ctx.out.json(plan)
-            return
+      .action(
+        async (
+          archive: string,
+          options: { asDrafts?: boolean; publish?: boolean; dryRun?: boolean },
+        ) => {
+          // Publish pointers come back as they were, so asking for them is only
+          // meaningful on the path that cannot restore them.
+          if (options.publish && !options.asDrafts) {
+            throw new UsageError(
+              '--publish is only for --as-drafts; a restore puts back what was live.',
+            )
           }
-
-          await ctx.confirm(`Restore into ${project}/${env}?`)
-          const counts = await restore(api, ctx.io, project, env, reader, plan, {
-            publish: options.publish === true,
-            progress: (line) => ctx.out.progress(line),
-          })
-          ctx.out.done(
-            `Restored into ${project}/${env}: ${counts.created} created, ${counts.updated} updated, ` +
-              `${counts.unchanged} unchanged, ${plural(counts.uploaded, 'asset')} uploaded, ` +
-              `${counts.reused} reused, ${counts.published} published.`,
-            counts,
-          )
-        } finally {
-          // A .tgz was unpacked into a temporary directory: it does not outlive the command.
-          await reader.close()
-        }
-      })
+          const reader = await openReader(resolve(ctx.io.cwd, archive))
+          try {
+            if (options.asDrafts) await asDrafts(ctx, reader, options)
+            else await throughImport(ctx, reader, options)
+          } finally {
+            // A .tgz was unpacked into a temporary directory: it does not outlive the command.
+            await reader.close()
+          }
+        },
+      )
   },
 }

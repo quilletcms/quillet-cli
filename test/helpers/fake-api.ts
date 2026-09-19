@@ -32,14 +32,19 @@ export function fakeApi(routes: Record<string, Route>) {
     const url = new URL(raw.url)
     const method = raw.method.toUpperCase()
     const type = raw.headers.get('content-type') ?? ''
+    // A gzipped or binary body is handed over as bytes: the route decodes it, the way
+    // the CMS's own parser does, rather than the helper guessing from the content type.
+    const binary = raw.headers.get('content-encoding') !== null || type.includes('octet-stream')
     const body =
       raw.body === null
         ? undefined
-        : type.includes('json')
-          ? await raw.clone().json()
-          : type.includes('multipart')
-            ? await raw.clone().formData()
-            : await raw.clone().text()
+        : binary
+          ? new Uint8Array(await raw.clone().arrayBuffer())
+          : type.includes('json')
+            ? await raw.clone().json()
+            : type.includes('multipart')
+              ? await raw.clone().formData()
+              : await raw.clone().text()
     calls.push({ method, path: url.pathname, body, headers: raw.headers })
     const hit = table.find(
       (r) =>

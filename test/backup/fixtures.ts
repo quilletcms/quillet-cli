@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApi } from '../../src/api/client.js'
@@ -273,4 +274,159 @@ export async function backupArchive(): Promise<ArchiveReader> {
     },
   )
   return openReader(out)
+}
+
+/** What `POST /import` was sent, once the fake has ungzipped it. */
+export interface StagedBody {
+  manifest: { format: number; project?: string; createdAt?: string }
+  environments: Array<{ key: string }>
+  folders: Array<{ id: string; name: string; parentId: string | null }>
+  assets: Array<{ id: string; sha256: string }>
+  documents: Record<string, Array<{ published: number | null; versions: unknown[] }>>
+}
+
+export interface ImportFakeOptions {
+  /** Asset ids the target project already holds; the rest have to be uploaded. */
+  reused?: string[]
+  /** Ids whose bytes the server reports as already arrived — a resumed upload. */
+  received?: string[]
+  /** Environments the commit rolls back, which makes the answer a 207. */
+  failed?: string[]
+  /** What the schemas now in force make of the restored documents. */
+  warnings?: Array<{ env: string; key: string; locale: string; errors: Record<string, string> }>
+  /** A CMS with no import route: 404 without this API's envelope. */
+  noRoute?: boolean
+  /** A CMS whose router knows the path but not the method. */
+  methodNotAllowed?: boolean
+  /** The environments the target project holds; both of the archive's by default. */
+  environments?: string[]
+}
+
+const EXPIRES = '2026-09-18T13:00:00.000Z'
+const IMPORT_ID = 'im1'
+
+/**
+ * The import route, with enough state to answer a resumed upload: what was staged,
+ * which bytes have arrived, what was committed and whether it was aborted.
+ */
+export function importFake(options: ImportFakeOptions = {}) {
+  const held = new Set(options.reused ?? [])
+  const store = {
+    id: IMPORT_ID,
+    staged: null as StagedBody | null,
+    encoding: null as string | null,
+    needed: [] as string[],
+    reused: [] as string[],
+    received: new Set<string>(options.received ?? []),
+    sizes: new Map<string, number>(),
+    environments: [] as string[],
+    committed: [] as string[],
+    aborted: false,
+    commits: 0,
+  }
+  const stateView = () => ({
+    id: store.id,
+    state: 'staging',
+    expiresAt: EXPIRES,
+    environments: store.environments,
+    committed: store.committed,
+    assets: {
+      needed: store.needed,
+      reused: store.reused,
+      received: [...store.received],
+      missing: store.needed.filter((id) => !store.received.has(id)),
+    },
+  })
+  const fake = fakeApi({
+    'GET /api/v1/projects/target/environments': () => [
+      200,
+      options.environments
+        ? options.environments.map((key, at) => ({
+            id: `e${at + 1}`,
+            key,
+            name: key,
+            isDefault: at === 0,
+            createdAt: AT,
+          }))
+        : ENVIRONMENTS,
+    ],
+    'POST /api/v1/projects/target/import': ({ headers, body }): Answer => {
+      store.encoding = headers.get('content-encoding')
+      if (store.encoding !== 'gzip') {
+        return [
+          422,
+          { error: 'validation_failed', message: 'Send the archive gzipped.', fields: {} },
+        ]
+      }
+      const staged = JSON.parse(gunzipSync(body as Uint8Array).toString('utf8')) as StagedBody
+      store.staged = staged
+      store.environments = Object.keys(staged.documents)
+      const ids = staged.assets.map((asset) => asset.id)
+      store.reused = ids.filter((id) => held.has(id))
+      store.needed = ids.filter((id) => !held.has(id))
+      return [
+        201,
+        {
+          id: store.id,
+          expiresAt: EXPIRES,
+          assets: { needed: store.needed, reused: store.reused },
+          environments: store.environments,
+        },
+      ]
+    },
+    'PUT /api/v1/projects/target/import/*': ({ path, headers, body }): Answer => {
+      const id = path.split('/assets/')[1]
+      if (!headers.get('content-length')) {
+        return [
+          422,
+          {
+            error: 'validation_failed',
+            message: 'Could not store these bytes.',
+            fields: { form: 'Send these bytes with a Content-Length.' },
+          },
+        ]
+      }
+      store.received.add(id)
+      store.sizes.set(id, (body as Uint8Array).byteLength)
+      return [200, stateView()]
+    },
+    'POST /api/v1/projects/target/import/*': ({ body }): Answer => {
+      store.commits += 1
+      const asked = (body as { environments?: string[] }).environments ?? store.environments
+      const failed = (options.failed ?? []).filter((env) => asked.includes(env))
+      const committed = asked.filter((env) => !failed.includes(env))
+      store.committed = committed
+      const records = committed.flatMap((env) => store.staged?.documents[env] ?? [])
+      return [
+        failed.length > 0 ? 207 : 200,
+        {
+          committed,
+          counts: {
+            documents: records.length,
+            versions: records.reduce((n, record) => n + record.versions.length, 0),
+            assets: store.needed.length,
+            published: records.filter((record) => record.published !== null).length,
+          },
+          warnings: options.warnings ?? [],
+          ...(failed.length > 0
+            ? { failed: failed.map((env) => ({ env, error: 'The transaction was rolled back.' })) }
+            : {}),
+        },
+      ]
+    },
+    'DELETE /api/v1/projects/target/import/*': (): Answer => {
+      store.aborted = true
+      return [204]
+    },
+    'GET /api/v1/projects/target/import/*': ({ path }): Answer => {
+      if (options.noRoute) return [404, 'Cannot GET this path']
+      if (options.methodNotAllowed) return [405, 'Method Not Allowed']
+      const id = path.split('/import/')[1]
+      if (id !== store.id || !store.staged) {
+        return [404, { error: 'not_found', message: 'No such import.' }]
+      }
+      return [200, stateView()]
+    },
+  })
+  return { ...fake, store }
 }
