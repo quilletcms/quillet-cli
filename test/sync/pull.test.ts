@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -346,6 +353,23 @@ describe('pull', () => {
       hash: contentHash({ a: 1 }),
       meta: { title: 'remote title' },
     })
+  })
+
+  it('reports a document whose path is a symbolic link, and leaves the link’s target alone', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'quillet-outside-'))
+    const canary = join(outside, 'canary.md')
+    writeFileSync(canary, 'ORIGINAL')
+    const dir = workingCopy({ 'docs/other.en-US.md': '# Other' })
+    symlinkSync(canary, join(dir, 'docs', 'intro.en-US.md'))
+    const { api } = server([
+      { key: 'docs/intro', locale: 'en-US', type: 'md', content: '# Remote', version: 1 },
+    ])
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
+    expect(readFileSync(canary, 'utf8')).toBe('ORIGINAL')
+    expect(out.written).toEqual([])
+    expect(out.problems).toHaveLength(1)
+    expect(out.problems[0]).toMatch(/symbolic link/)
+    expect(out.lock[lockKey('docs/intro', 'en-US')]).toBeUndefined()
   })
 
   it('under --force overwrites local work and removes what the server dropped', async () => {
