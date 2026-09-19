@@ -180,10 +180,11 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
     expect(manifest.skipped.map((s) => s.what).sort()).toEqual(['keys', 'members'])
   })
 
-  it('plans a restore into the other environment before doing it', async () => {
+  it('plans an --as-drafts restore into the other environment without doing it', async () => {
     const { code, out, err } = await cli([
       'restore',
       archive,
+      '--as-drafts',
       '--env',
       RESTORE_ENV as string,
       '--dry-run',
@@ -194,17 +195,49 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
     )
   })
 
-  it('restores, and a fresh checkout of the other environment reads clean', async () => {
-    const restored = await cli([
-      'restore',
-      archive,
-      '--env',
-      RESTORE_ENV as string,
-      '--yes',
-      '--json',
-    ])
-    expect(restored.code, restored.err).toBe(0)
+  it('restores whole into the other environment, history, hashes and asset ids intact', async () => {
+    // A backup of this environment alone. An archive of every environment carries the
+    // target as it is now — empty — and `--env` would then restore that into itself.
+    const one = join(mkdtempSync(join(tmpdir(), 'quillet-smoke-one-')), 'backup')
+    const taken = await cli(['backup', '--dir', '--envs', ENV, '--out', one, '--quiet'])
+    expect(taken.code, taken.err).toBe(0)
 
+    const before = await cli(['assets', 'list', '--json'])
+    expect(before.code, before.err).toBe(0)
+
+    const restored = await cli(['restore', one, '--env', RESTORE_ENV as string, '--yes', '--json'])
+    expect(restored.code, restored.err).toBe(0)
+    const answer = JSON.parse(restored.out) as {
+      committed: string[]
+      counts: { documents: number; versions: number }
+    }
+    expect(answer.committed).toEqual([RESTORE_ENV])
+    expect(answer.counts.documents).toBeGreaterThanOrEqual(2)
+
+    // Version numbers and content hashes are the same on both sides, which is the
+    // whole difference between this and --as-drafts.
+    const history = async (key: string, env: string) => {
+      const { code, out, err } = await cli(['content', 'versions', key, '--env', env, '--json'])
+      expect(code, err).toBe(0)
+      return (JSON.parse(out) as Array<{ number: number; contentHash: string }>).map((version) => [
+        version.number,
+        version.contentHash,
+      ])
+    }
+    for (const key of [mdKey, jsonKey]) {
+      expect(await history(key, RESTORE_ENV as string)).toEqual(await history(key, ENV))
+    }
+
+    // Asset ids are restored as they were: a restore into the project the archive came
+    // from reuses every file rather than uploading a second copy under a new id.
+    const after = await cli(['assets', 'list', '--json'])
+    expect(after.code, after.err).toBe(0)
+    const ids = (out: string) =>
+      (JSON.parse(out) as Array<{ id: string }>).map((asset) => asset.id).sort()
+    expect(ids(after.out)).toEqual(ids(before.out))
+  }, 120_000)
+
+  it('a fresh checkout of the other environment reads clean', async () => {
     const other = checkout(RESTORE_ENV as string)
     const started = await cli(['init', '--scope', scope, '--yes'], other)
     expect(started.code, started.err).toBe(0)

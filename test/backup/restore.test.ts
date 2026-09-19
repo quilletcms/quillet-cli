@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
-import { planRestore, restore, rewriteAssetPointers } from '../../src/backup/restore.js'
+import { planRestore, restoreAsDrafts, rewriteAssetPointers } from '../../src/backup/restore.js'
 import { fakeIo } from '../helpers/fake-io.js'
 import {
   ASSETS,
@@ -105,7 +105,7 @@ describe('restore', () => {
     const reader = await backupArchive()
     const plan = await planRestore(api, 'target', 'main', reader)
     const lines: string[] = []
-    const counts = await restore(api, fakeIo(), 'target', 'main', reader, plan, {
+    const counts = await restoreAsDrafts(api, fakeIo(), 'target', 'main', reader, plan, {
       publish: true,
       progress: (l) => lines.push(l),
     })
@@ -180,7 +180,9 @@ describe('restore', () => {
     const api = target(fake)
     const reader = await backupArchive()
     const plan = await planRestore(api, 'target', 'main', reader)
-    const counts = await restore(api, fakeIo(), 'target', 'main', reader, plan, { publish: false })
+    const counts = await restoreAsDrafts(api, fakeIo(), 'target', 'main', reader, plan, {
+      publish: false,
+    })
     expect(counts.published).toBe(0)
     expect(fake.calls.some((c) => c.path.endsWith('/publish'))).toBe(false)
   })

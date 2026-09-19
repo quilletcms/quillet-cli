@@ -104,12 +104,14 @@ describe('quillet backup', () => {
   })
 })
 
-describe('quillet restore', () => {
+describe('quillet restore --as-drafts', () => {
   it('--dry-run prints the plan and the lossy sentence and writes nothing', async () => {
     const archive = await archiveFile()
     const fake = targetFake()
     const io = fakeIo({ env: into, fetch: fake.fetch })
-    expect(await run(['restore', archive, '--dry-run', '--publish'], io, [backup])).toBe(0)
+    expect(
+      await run(['restore', archive, '--as-drafts', '--dry-run', '--publish'], io, [backup]),
+    ).toBe(0)
     expect(stdoutOf(io)).toBe(
       '1 assets to upload, 1 to reuse; 6 documents to create or update; publish 2\n' +
         'Version history, asset ids and timestamps are not restored by this command.\n',
@@ -122,7 +124,7 @@ describe('quillet restore', () => {
     const archive = await archiveFile()
     const fake = targetFake()
     const io = fakeIo({ env: into, fetch: fake.fetch, isTTY: true, confirms: [true] })
-    expect(await run(['restore', archive, '--publish'], io, [backup])).toBe(0)
+    expect(await run(['restore', archive, '--as-drafts', '--publish'], io, [backup])).toBe(0)
     expect(io.prompts).toEqual(['Restore into target/main?'])
     expect(stdoutOf(io)).toContain(
       'Restored into target/main: 4 created, 2 updated, 0 unchanged, 1 asset uploaded, 1 reused, 2 published.',
@@ -134,7 +136,7 @@ describe('quillet restore', () => {
     const archive = await archiveFile()
     const fake = targetFake()
     const io = fakeIo({ env: into, fetch: fake.fetch })
-    expect(await run(['restore', archive], io, [backup])).toBe(2)
+    expect(await run(['restore', archive, '--as-drafts'], io, [backup])).toBe(2)
     expect(stderrOf(io)).toContain('--yes')
     expect(fake.calls.every((c) => c.method === 'GET')).toBe(true)
   })
@@ -142,7 +144,7 @@ describe('quillet restore', () => {
   it('--json prints the counts and nothing else', async () => {
     const archive = await archiveFile()
     const io = fakeIo({ env: into, fetch: targetFake().fetch })
-    expect(await run(['restore', archive, '--json', '--yes'], io, [backup])).toBe(0)
+    expect(await run(['restore', archive, '--as-drafts', '--json', '--yes'], io, [backup])).toBe(0)
     expect(JSON.parse(stdoutOf(io))).toEqual({
       uploaded: 1,
       reused: 1,
@@ -156,7 +158,9 @@ describe('quillet restore', () => {
   it('--json --dry-run prints the plan', async () => {
     const archive = await archiveFile()
     const io = fakeIo({ env: into, fetch: targetFake().fetch })
-    expect(await run(['restore', archive, '--json', '--dry-run'], io, [backup])).toBe(0)
+    expect(
+      await run(['restore', archive, '--as-drafts', '--json', '--dry-run'], io, [backup]),
+    ).toBe(0)
     const plan = JSON.parse(stdoutOf(io))
     expect(plan.folders).toEqual(['media/photos'])
     expect(plan.assets).toHaveLength(2)
@@ -167,7 +171,7 @@ describe('quillet restore', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quillet-not-'))
     mkdirSync(join(dir, 'empty'))
     const io = fakeIo({ env: into, fetch: targetFake().fetch })
-    expect(await run(['restore', join(dir, 'empty'), '--yes'], io, [backup])).toBe(1)
+    expect(await run(['restore', join(dir, 'empty'), '--as-drafts', '--yes'], io, [backup])).toBe(1)
     expect(stderrOf(io)).toContain('manifest.json')
   })
 })

@@ -27,6 +27,14 @@ quillet whoami
 quillet logout --api-url https://cms.example.com
 ```
 
+`auth/me` answers for whoever the credential belongs to, so `whoami` prints either a person or a
+key:
+
+```
+Ann Lee (ann@example.com) at https://cms.example.com (via token)
+cli key qk_7f3 "deploy" on project acme, env main, scopes content:read, content:write at https://cms.example.com
+```
+
 The pair is verified against `auth/me` before anything is stored. The store is
 `~/.quillet/credentials` (`QUILLET_HOME` moves the directory), written `0600` and refused if it is
 group- or world-readable. The secret never appears in output, in an error message or in a URL.
@@ -139,7 +147,8 @@ quillet backup                              # quillet-<project>-<YYYYMMDD-HHmmss
 quillet backup --dir --out ./snapshot       # a directory instead
 quillet backup --envs main,staging --no-assets
 quillet restore ./snapshot --env staging --dry-run
-quillet restore ./snapshot --env staging --publish
+quillet restore ./snapshot                           # every archived environment into its own
+quillet restore ./snapshot --env staging --as-drafts --publish
 ```
 
 A backup walks every environment (or the ones `--envs` names), every locale, every document
@@ -150,14 +159,30 @@ backups of an unchanged project are byte-identical apart from `createdAt`.
 API keys and members are **not** exported: they are managed on the dashboard, and the manifest's
 `skipped` list says so.
 
-`restore` is lossy, and says it before it does anything:
+`restore` is **full fidelity**. It stages the archive's metadata in one gzipped request, uploads
+the bytes of the files the project does not already hold — four at a time, resumable within the
+run — and commits one transaction per environment. Keys, version numbers, content hashes, messages,
+authors, timestamps, asset ids and bytes, and publish pointers come back as they were, so
+`--publish` is not needed and is refused: whatever was live is live again.
+
+`--env <target>` restores one environment: the archive's environment of that key when it has one,
+else the archive's default, written into `<target>`. Without `--env`, every archived environment is
+restored into the environment of its own name, and the command lists any the project has not got
+and stops before staging anything. **Every target environment must be empty** — an import
+reproduces a state rather than merging into one. `--dry-run` stages, prints what would be uploaded
+and committed, and throws the staged import away. Documents the schemas now in force would refuse
+are restored anyway and reported as warnings on stderr; if one environment's transaction fails the
+others still commit, the failures are named, and the exit code is 3.
+
+`--as-drafts` is the fallback for a CMS without the import route, and is lossy:
 
 > Version history, asset ids and timestamps are not restored by this command.
 
 It matches files by sha256 and uploads only what is missing, rebuilds the folder name paths it
 needs, and writes the newest archived body of every document as a new draft (`--publish` publishes
 what the archive had published). It writes into the environment `--env` names, taking the archive's
-environment of the same key when it has one, else the archive's default.
+environment of the same key when it has one, else the archive's default. A CMS with no import route
+says so and stops unless `--as-drafts` was given.
 
 ## `--json` and exit codes
 
@@ -191,9 +216,9 @@ Nothing prompts when a flag or a variable says it, `--yes` stands in for every c
 - **Personal access tokens** (CMS §10.1) are what `envs create` and `envs delete` need: the
   management API refuses every owner-only route to an API key by design. With a CMS that has them,
   `quillet login` stores one exactly like a key.
-- **The import route** (CMS §10.2) is what makes a full-fidelity restore possible. Until it ships,
-  `restore` is the lossy one described above; the archive format is frozen at version 1 so that
-  nothing taken today is thrown away.
+- **The import route** (CMS §10.2) is what `restore` uses. Against a CMS without it, `restore` says
+  so and stops; `--as-drafts` is the lossy path that works anywhere. The archive format is frozen at
+  version 1, so nothing taken by an older CLI is thrown away.
 
 ## Development
 
