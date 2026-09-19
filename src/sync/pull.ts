@@ -192,7 +192,8 @@ export async function pull(
     // The sidecar is local work as much as the body is: a title edited while the body
     // stayed put must not be replaced by the server's. Measured against the lock, as
     // the body is, or against the server when the lock has nothing to measure by.
-    const metaChanged = found !== null && !sameMeta(localMeta, entry ? (entry.meta ?? null) : fields)
+    const metaChanged =
+      found !== null && !sameMeta(localMeta, entry ? (entry.meta ?? null) : fields)
     if ((localChanged || metaChanged) && !options.force) {
       const remoteChanged = entry
         ? remoteHash !== entry.hash || !sameMeta(fields, entry.meta ?? null)
