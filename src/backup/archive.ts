@@ -1,0 +1,270 @@
+import { createReadStream, rmSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, posix, resolve } from 'node:path'
+import { create, extract } from 'tar'
+import { CliError } from '../api/errors.js'
+import type { components } from '../api/schema.js'
+
+export type DocumentView = components['schemas']['DocumentView']
+export type VersionView = components['schemas']['VersionView']
+export type AssetView = components['schemas']['AssetView']
+export type FolderView = components['schemas']['FolderView']
+export type EnvironmentView = components['schemas']['EnvironmentView']
+export type ProjectView = components['schemas']['ProjectView']
+
+/** What the archive says about itself (spec §8.1). Version 1 is frozen. */
+export interface Manifest {
+  format: 1
+  cli: string
+  apiUrl: string
+  project: string
+  createdAt: string
+  counts: {
+    environments: number
+    documents: number
+    versions: number
+    assets: number
+    bytes: number
+  }
+  skipped: Array<{ what: string; reason: string }>
+}
+
+/** One `envs/<env>/documents/<key>.<locale>.json` file: the view, the publish pointer, the history. */
+export interface ArchivedDocument {
+  document: DocumentView
+  published: number | null
+  versions: Array<VersionView & { body: unknown }>
+}
+
+export interface ArchiveWriter {
+  file(path: string, content: string | Uint8Array): Promise<void>
+  /** Writes `manifest.json`, packs a `.tgz` if that is the kind, and answers the archive's path. */
+  finish(manifest: Manifest): Promise<string>
+}
+
+export interface ArchiveReader {
+  manifest(): Promise<Manifest>
+  json<T>(path: string): Promise<T>
+  bytes(path: string): Promise<Uint8Array>
+  /** Every archived path under `prefix`, sorted, with `/` whatever the platform uses on disk. */
+  list(prefix: string): Promise<string[]>
+  /**
+   * Removes the temporary directory a `.tgz` was unpacked into. A directory archive is
+   * read where it lies, so this does nothing to it. Safe to call twice.
+   */
+  close(): Promise<void>
+}
+
+export const MANIFEST = 'manifest.json'
+
+/**
+ * An asset id as the CMS mints one: RFC 4648 base32, lower-cased, 26 characters
+ * (`assets/asset-id.ts`). An archive is a file somebody else may have written, and
+ * its `assets/index.json` is what names the paths a restore reads and the ids an
+ * upload puts in a URL — so every id is measured against this before it becomes
+ * either.
+ */
+export const ASSET_ID = /^[a-z2-7]{26}$/
+
+/** The id, or a refusal naming where the unusable one came from. */
+export function requireAssetId(id: string, where: string): string {
+  if (!ASSET_ID.test(id)) {
+    throw new CliError(`${where} names ${JSON.stringify(id)}, which is not an asset id`)
+  }
+  return id
+}
+
+/**
+ * The segments of a path inside an archive, refusing anything that could name a
+ * file outside it: an empty, `.` or `..` segment, a leading separator, a drive
+ * letter. Without this an asset id of `../../etc/passwd` in `assets/index.json`
+ * would be read off the machine running the restore, and uploaded.
+ */
+function safePath(path: string, source: string): string[] {
+  const segments = path.split(/[/\\]/)
+  const escaping =
+    segments.length === 0 ||
+    segments.some((segment) => segment === '' || segment === '.' || segment === '..') ||
+    /^[A-Za-z]:/.test(path)
+  if (escaping) {
+    throw new CliError(`${source} was asked for ${JSON.stringify(path)}, which is not a path in it`)
+  }
+  return segments
+}
+
+/** `envs/<env>/documents/<key>.<locale>.json` — the one place the layout is spelled out. */
+export function documentPath(env: string, key: string, locale: string): string {
+  return `envs/${env}/documents/${key}.${locale}.json`
+}
+
+/**
+ * A `.tgz` is staged and unpacked under `os.tmpdir()`, and what lands there is a full
+ * plain copy of the archive — private bytes included. Every one is tracked so that
+ * `finish` and `close` can remove it, and so that a run that never reaches either (a
+ * failed pack, a Ctrl-C) still does not leave the copy behind.
+ */
+const scratchDirs = new Set<string>()
+let sweeping = false
+
+async function scratch(what: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), `quillet-${what}-`))
+  scratchDirs.add(dir)
+  if (!sweeping) {
+    sweeping = true
+    // Synchronous: nothing asynchronous runs on the way out.
+    process.on('exit', () => {
+      for (const left of scratchDirs) {
+        try {
+          rmSync(left, { recursive: true, force: true })
+        } catch {
+          // Best effort: the process is already leaving.
+        }
+      }
+    })
+  }
+  return dir
+}
+
+async function discard(dir: string): Promise<void> {
+  scratchDirs.delete(dir)
+  await rm(dir, { recursive: true, force: true })
+}
+
+/** The scratch directories this process is still holding. */
+export const scratchDirectories = (): string[] => [...scratchDirs]
+
+async function writeInto(root: string, path: string, content: string | Uint8Array): Promise<void> {
+  const file = join(root, ...path.split('/'))
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, content)
+}
+
+/**
+ * A directory writes files where they land; a `.tgz` stages them in a temporary
+ * directory and packs it on `finish`. The pack lists the files it wrote, sorted, so
+ * the tar's entry order is the archive's own and not the filesystem's — two backups
+ * of an unchanged project differ only in `createdAt` (spec §8.2).
+ */
+export function openWriter(out: string, kind: 'dir' | 'tgz'): ArchiveWriter {
+  const target = resolve(out)
+  const paths: string[] = []
+  let staging: Promise<string> | undefined
+  const root = () =>
+    kind === 'dir'
+      ? Promise.resolve(target)
+      : (staging ??= scratch('backup').then(async (dir) => {
+          await mkdir(dirname(target), { recursive: true })
+          return dir
+        }))
+  const file = async (path: string, content: string | Uint8Array) => {
+    paths.push(path)
+    await writeInto(await root(), path, content)
+  }
+  return {
+    file,
+    finish: async (manifest) => {
+      await file(MANIFEST, JSON.stringify(manifest, null, 2) + '\n')
+      if (kind === 'tgz') {
+        const staging = await root()
+        try {
+          await create(
+            { gzip: true, cwd: staging, file: target, portable: true },
+            [...paths].sort(),
+          )
+        } finally {
+          // The archive is the tar; the staged copy goes, packed or not.
+          await discard(staging)
+        }
+      }
+      return target
+    },
+  }
+}
+
+const GZIP = [0x1f, 0x8b]
+
+async function looksGzipped(path: string): Promise<boolean> {
+  const head: number[] = []
+  const stream = createReadStream(path, { start: 0, end: 1 })
+  for await (const chunk of stream) head.push(...(chunk as Buffer))
+  return head.length === 2 && head[0] === GZIP[0] && head[1] === GZIP[1]
+}
+
+async function walk(root: string, at = ''): Promise<string[]> {
+  const entries = await readdir(join(root, at), { withFileTypes: true }).catch(() => [])
+  const found: string[] = []
+  for (const entry of entries) {
+    const path = at ? posix.join(at, entry.name) : entry.name
+    if (entry.isDirectory()) found.push(...(await walk(root, path)))
+    else found.push(path)
+  }
+  return found
+}
+
+function readerOver(root: string, source: string, unpackedInto?: string): ArchiveReader {
+  const read = async (path: string) => {
+    // Outside the catch: a path that climbs out of the archive is a refusal of its
+    // own, not "the archive holds no such file".
+    const segments = safePath(path, source)
+    try {
+      return await readFile(join(root, ...segments))
+    } catch {
+      throw new CliError(`${source} holds no ${path}`)
+    }
+  }
+  const json = async <T>(path: string): Promise<T> => {
+    const text = (await read(path)).toString('utf8')
+    try {
+      return JSON.parse(text) as T
+    } catch (cause) {
+      throw new CliError(`${path} in ${source} is not valid JSON: ${(cause as Error).message}`)
+    }
+  }
+  return {
+    json,
+    manifest: () => json<Manifest>(MANIFEST),
+    bytes: async (path) => new Uint8Array(await read(path)),
+    list: async (prefix) =>
+      (await walk(root)).filter((path) => path.startsWith(prefix)).sort((a, b) => (a < b ? -1 : 1)),
+    close: async () => {
+      if (unpackedInto) await discard(unpackedInto)
+    },
+  }
+}
+
+/** A reader is only handed back for an archive this version of the format can read. */
+async function verified(reader: ArchiveReader, source: string): Promise<ArchiveReader> {
+  const manifest = await reader.manifest().catch(() => {
+    throw new CliError(`${source} is not a Quillet backup: it holds no ${MANIFEST}`)
+  })
+  if (manifest.format !== 1) {
+    throw new CliError(`${source} is a format ${manifest.format} archive; this CLI reads format 1`)
+  }
+  return reader
+}
+
+/**
+ * A directory, or a gzipped tar of one — told apart by the magic bytes rather than the
+ * name, so a `.tar.gz` or a downloaded file with no extension reads the same (spec §8.1).
+ */
+export async function openReader(path: string): Promise<ArchiveReader> {
+  const target = resolve(path)
+  const found = await stat(target).catch(() => null)
+  if (!found) throw new CliError(`${target} does not exist`)
+  if (found.isDirectory()) return verified(readerOver(target, target), target)
+  if (!(await looksGzipped(target))) {
+    throw new CliError(`${target} is neither a backup directory nor a gzipped tar of one`)
+  }
+  const into = await scratch('restore')
+  const reader = readerOver(into, target, into)
+  try {
+    await extract({ cwd: into, file: target })
+    return await verified(reader, target)
+  } catch (cause) {
+    // Nothing is handed back, so nothing can close it: the copy goes now.
+    await reader.close()
+    if (cause instanceof CliError) throw cause
+    throw new CliError(`${target} could not be unpacked: ${(cause as Error).message}`, 1, { cause })
+  }
+}
