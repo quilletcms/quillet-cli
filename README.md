@@ -174,7 +174,7 @@ authors, timestamps, asset ids and bytes, and publish pointers come back as they
 
 `--env <target>` restores one environment: the archive's environment of that key when it has one,
 else the archive's default, written into `<target>`. The flag and only the flag — a `QUILLET_ENV`
-or a `.quilletrc` `env` says where the rest of the CLI works and never narrows a restore. Without
+or a `.quilletrc` `env` says where the rest of the CLI works and never narrows a full-fidelity restore (`--as-drafts` targets one environment and reads `--env`, `QUILLET_ENV` or the file's `env` like every other command). Without
 `--env`, every archived environment is
 restored into the environment of its own name, and the command lists any the project has not got
 and stops before staging anything. **Every target environment must be empty** — an import
@@ -197,7 +197,7 @@ says so and stops unless `--as-drafts` was given.
 
 `--json` prints, on stdout, the API's answer for a single-call command or the command's own result
 object for a composite one (`diff`, `push`, `backup`), and nothing else — progress and warnings go
-to stderr. An error under `--json` is `{ "error": …, "message": …, "fields": … }` on stderr.
+to stderr. An error under `--json` is `{ "error": …, "message": …, "fields": …, "hint": <optional, e.g. the personal-token sentence> }` on stderr.
 `--quiet` drops the summary line; `--verbose` logs each request's method, path and status.
 
 | Code | Meaning                                                                                     |
