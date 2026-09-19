@@ -202,10 +202,23 @@ export function openWriter(out: string, kind: 'dir' | 'tgz'): ArchiveWriter {
           await discard(built)
         }
       } else {
-        // The old backup goes only once the new one is complete.
-        await rm(target, { recursive: true, force: true })
-        await rename(built, target)
+        // The old backup is moved aside, not removed: were it removed first, a rename
+        // that then failed would leave nothing at `target` *and* let the exit sweep
+        // take the new tree with it — both backups lost. Aside, the worst case is two
+        // recognisable directories beside the target and nothing destroyed.
+        const existing = await stat(target).catch(() => null)
+        const previous = existing ? `${target}.${randomBytes(4).toString('hex')}.previous` : null
+        if (previous) await rename(target, previous)
+        // Untracked before the move, so that a failure below leaves the finished tree
+        // on disk rather than having the sweep remove the only complete copy.
         scratchDirs.delete(built)
+        try {
+          await rename(built, target)
+        } catch (cause) {
+          if (previous) await rename(previous, target)
+          throw cause
+        }
+        if (previous) await rm(previous, { recursive: true, force: true })
       }
       return target
     },
