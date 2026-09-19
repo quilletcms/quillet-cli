@@ -23,6 +23,7 @@ import {
   LISTED,
   LOCALES,
   PROJECT,
+  ROOT_INDEX,
   backupFake,
   bodyOf,
   documentView,
@@ -115,6 +116,18 @@ describe('exportProject', () => {
     const component = await reader.json<ArchivedDocument>(documentPath('main', COMPONENT, 'en-US'))
     expect(component.document.key).toBe(COMPONENT)
     expect(component.versions).toHaveLength(2)
+  })
+
+  it('archives the root `_index`, which no key implies and the listing hides', async () => {
+    const { manifest, reader } = await walk(backupFake({ rootIndex: true }))
+    expect(await reader.list('envs/main/documents/')).toContain(
+      documentPath('main', ROOT_INDEX, 'en-US'),
+    )
+    const root = await reader.json<ArchivedDocument>(documentPath('main', ROOT_INDEX, 'de-DE'))
+    expect(root.document.key).toBe(ROOT_INDEX)
+    expect(root.versions).toHaveLength(2)
+    // 2 environments x 4 keys x 2 locales, 2 versions each.
+    expect(manifest.counts).toMatchObject({ documents: 16, versions: 32 })
   })
 
   it('archives the asset index without url, sorted by id, and verifies the bytes', async () => {
