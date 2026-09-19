@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -301,6 +308,168 @@ describe('pull', () => {
       hash: contentHash({ a: 1 }),
       meta: { title: 'Fresh', order: 3 },
     })
+  })
+
+  it('adopts content with no lock: a first pull writes the sidecar rather than conflicting', async () => {
+    // A working copy someone checked out, or a lock written before `meta` was recorded:
+    // there is nothing to have changed from, so the server's metadata is simply taken.
+    const dir = workingCopy({ 'docs/fresh.en-US.json': '{\n  "a": 1\n}\n' })
+    const { api } = server([
+      {
+        key: 'docs/fresh',
+        locale: 'en-US',
+        type: 'json',
+        content: { a: 1 },
+        version: 7,
+        title: 'Fresh',
+      },
+    ])
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
+    expect(out.kept).toEqual([])
+    expect(out.written).toEqual([join(dir, 'docs', 'fresh.en-US.json')])
+    expect(JSON.parse(read(dir, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'Fresh' })
+    expect(out.lock[lockKey('docs/fresh', 'en-US')]).toEqual({
+      version: 7,
+      hash: contentHash({ a: 1 }),
+      meta: { title: 'Fresh' },
+    })
+  })
+
+  it('keeps a document whose sidecar cannot be read, and replaces it under --force', async () => {
+    const files = {
+      'docs/fresh.en-US.json': '{\n  "a": 1\n}\n',
+      'docs/fresh.en-US.meta.json': '{ not json',
+    }
+    const id = lockKey('docs/fresh', 'en-US')
+    const lock: Lock = { [id]: { version: 1, hash: contentHash({ a: 1 }) } }
+    const remote = () =>
+      server([
+        {
+          key: 'docs/fresh',
+          locale: 'en-US',
+          type: 'json',
+          content: { a: 1 },
+          version: 1,
+          title: 'Fresh',
+        },
+      ])
+
+    // An unreadable sidecar is local work nobody can compare: kept, and said out loud.
+    const dir = workingCopy(files)
+    const out = await pull(remote().api, 'acme', 'main', dir, docsScope, ['en-US'], lock, {
+      force: false,
+    })
+    expect(out.written).toEqual([])
+    expect(out.kept.map((e) => [e.key, e.metaChanged])).toEqual([['docs/fresh', true]])
+    expect(out.problems).toHaveLength(1)
+    expect(out.problems[0]).toMatch(/is not valid JSON/)
+    expect(read(dir, 'docs/fresh.en-US.meta.json')).toBe('{ not json')
+    // The rest of the pull is unaffected: the whole run used to abort here.
+    expect(out.lock[id]).toEqual(lock[id])
+
+    // --force is the documented way out, so it must not be the one thing that cannot run.
+    const forced = workingCopy(files)
+    const again = await pull(remote().api, 'acme', 'main', forced, docsScope, ['en-US'], lock, {
+      force: true,
+    })
+    expect(again.written).toHaveLength(1)
+    expect(again.problems).toEqual([])
+    expect(JSON.parse(read(forced, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'Fresh' })
+  })
+
+  it('keeps a sidecar edited locally when the body has not changed, and reports it', async () => {
+    // Each case gets its own working copy: the third rewrites the sidecar, and a
+    // shared directory would make one failure read as three.
+    const edited = () =>
+      workingCopy({
+        'docs/fresh.en-US.json': '{\n  "a": 1\n}\n',
+        'docs/fresh.en-US.meta.json': '{\n  "title": "edited locally"\n}\n',
+      })
+    const id = lockKey('docs/fresh', 'en-US')
+    const lock: Lock = {
+      [id]: { version: 1, hash: contentHash({ a: 1 }), meta: { title: 'Fresh' } },
+    }
+    const remote = (version: number, title: string) =>
+      server([
+        { key: 'docs/fresh', locale: 'en-US', type: 'json', content: { a: 1 }, version, title },
+      ])
+
+    // The server retitled it too: a conflict, and nothing on disk or in the lock moves.
+    const one = edited()
+    const out = await pull(
+      remote(2, 'remote title').api,
+      'acme',
+      'main',
+      one,
+      docsScope,
+      ['en-US'],
+      lock,
+      {
+        force: false,
+      },
+    )
+    expect(out.written).toEqual([])
+    expect(out.kept.map((e) => [e.key, e.status, e.metaChanged])).toEqual([
+      ['docs/fresh', 'conflict', true],
+    ])
+    expect(JSON.parse(read(one, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'edited locally' })
+    expect(out.lock[id]).toEqual(lock[id])
+
+    // The server as the lock remembers it: a plain local change, kept all the same.
+    const two = edited()
+    const again = await pull(
+      remote(1, 'Fresh').api,
+      'acme',
+      'main',
+      two,
+      docsScope,
+      ['en-US'],
+      lock,
+      {
+        force: false,
+      },
+    )
+    expect(again.kept.map((e) => [e.status, e.metaChanged])).toEqual([['local-change', true]])
+    expect(JSON.parse(read(two, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'edited locally' })
+
+    // --force takes the server's sidecar, as it takes the server's body.
+    const three = edited()
+    const forced = await pull(
+      remote(2, 'remote title').api,
+      'acme',
+      'main',
+      three,
+      docsScope,
+      ['en-US'],
+      lock,
+      {
+        force: true,
+      },
+    )
+    expect(forced.written).toHaveLength(1)
+    expect(JSON.parse(read(three, 'docs/fresh.en-US.meta.json'))).toEqual({ title: 'remote title' })
+    expect(forced.lock[id]).toEqual({
+      version: 2,
+      hash: contentHash({ a: 1 }),
+      meta: { title: 'remote title' },
+    })
+  })
+
+  it('reports a document whose path is a symbolic link, and leaves the link’s target alone', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'quillet-outside-'))
+    const canary = join(outside, 'canary.md')
+    writeFileSync(canary, 'ORIGINAL')
+    const dir = workingCopy({ 'docs/other.en-US.md': '# Other' })
+    symlinkSync(canary, join(dir, 'docs', 'intro.en-US.md'))
+    const { api } = server([
+      { key: 'docs/intro', locale: 'en-US', type: 'md', content: '# Remote', version: 1 },
+    ])
+    const out = await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
+    expect(readFileSync(canary, 'utf8')).toBe('ORIGINAL')
+    expect(out.written).toEqual([])
+    expect(out.problems).toHaveLength(1)
+    expect(out.problems[0]).toMatch(/symbolic link/)
+    expect(out.lock[lockKey('docs/intro', 'en-US')]).toBeUndefined()
   })
 
   it('under --force overwrites local work and removes what the server dropped', async () => {

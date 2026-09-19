@@ -143,7 +143,8 @@ export async function exportProject(
     const env = environment.key
     const envPath = { project, env }
 
-    // The listing, locale by locale, paged. It hides every folder's `_index`.
+    // The listing, locale by locale, paged — asked to include every folder's `_index`,
+    // because a folder holding nothing else has no other path to be found by.
     const views = new Map<string, DocumentView>()
     const at = (key: string, locale: string) => `${key}\n${locale}`
     for (const locale of projectView.locales) {
@@ -152,7 +153,7 @@ export async function exportProject(
           await api.GET('/api/v1/projects/{project}/envs/{env}/documents', {
             params: {
               path: envPath,
-              query: { locale, limit: PAGE, ...(cursor ? { cursor } : {}) },
+              query: { locale, limit: PAGE, includeIndex: 'true', ...(cursor ? { cursor } : {}) },
             },
           }),
         )
@@ -162,7 +163,8 @@ export async function exportProject(
       }
     }
 
-    // What the listing does not answer: a folder's `_index`, and every component by name.
+    // What the listing does not answer: every component by name — and, against a CMS
+    // older than the `includeIndex` flag, the `_index` of each folder a key implies.
     const schemas = must(
       await api.GET('/api/v1/projects/{project}/envs/{env}/schemas', { params: { path: envPath } }),
     )

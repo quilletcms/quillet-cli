@@ -91,6 +91,41 @@ describe('publish', () => {
     expect(stderrOf(io)).toBe('Cannot publish landing/hero: hero is not published.\n')
     expect(stdoutOf(io)).toBe('')
   })
+  it('lets a page and the component it inlines go in one batch', async () => {
+    const needsHero = {
+      problems: { 'content.hero': 'Publish "components/hero-a" first.' },
+      blockers: [
+        {
+          path: 'content.hero',
+          message: 'Publish "components/hero-a" first.',
+          target: 'components/hero-a',
+        },
+      ],
+    }
+    const { fetch, calls } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/publish-impact/*': ({ path }) => {
+        const key = path.split('/publish-impact/')[1]
+        return [200, key === 'pages/home' ? impact(key, needsHero) : impact(key)]
+      },
+      'POST /api/v1/projects/acme/envs/main/publish': () => [
+        200,
+        { results: [result('pages/home'), result('components/hero-a')] },
+      ],
+    })
+    const io = fakeIo({ env, fetch })
+    // The CMS publishes a batch as one release, so a blocker naming a key in this
+    // same batch is not a blocker.
+    expect(await run(['publish', 'pages/home', 'components/hero-a'], io, [publish])).toBe(0)
+    expect(calls.at(-1)?.path).toBe('/api/v1/projects/acme/envs/main/publish')
+    expect(calls.at(-1)?.body).toEqual({
+      documents: [{ key: 'pages/home' }, { key: 'components/hero-a' }],
+    })
+
+    // The same blocker with the target left out of the batch still refuses.
+    const alone = fakeIo({ env, fetch })
+    expect(await run(['publish', 'pages/home'], alone, [publish])).toBe(1)
+    expect(stderrOf(alone)).toContain('Publish "components/hero-a" first.')
+  })
   it('asks on a terminal and takes --yes, and prints one JSON document under --json', async () => {
     const { fetch } = fakeApi({
       'GET /api/v1/projects/acme/envs/main/publish-impact/*': () => [200, impact('docs/intro')],

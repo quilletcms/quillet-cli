@@ -3,7 +3,7 @@ import { keyPath, must, type Api } from '../api/client.js'
 import { CliError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { SyncScope } from '../config.js'
-import type { DiffEntry } from './diff.js'
+import { sameMeta, type DiffEntry } from './diff.js'
 import {
   contentHash,
   inScope,
@@ -11,6 +11,7 @@ import {
   normaliseMeta,
   pathFor,
   readBody,
+  readMeta,
   scanLocal,
   writeDoc,
   type DocType,
@@ -184,10 +185,34 @@ export async function pull(
     }
     const found = byIdentity.get(id) ?? null
     const localHash = found ? contentHash(readBody(found)) : null
+    const fields = normaliseMeta(metaOf(view))
+    // A sidecar that cannot be parsed is still local work, and it is the one thing
+    // `--force` has to be able to run over: reading it must not end the pull the way
+    // an unreadable *body* does. Without `--force` it counts as changed and says why;
+    // with it, `writeDoc` replaces it like any other file the server owns.
+    let unreadableMeta: string | null = null
+    let localMeta: Meta | null = null
+    try {
+      localMeta = found ? readMeta(contentDir, found.key, found.locale) : null
+    } catch (cause) {
+      if (!(cause instanceof CliError)) throw cause
+      unreadableMeta = (cause as Error).message
+    }
     const localChanged =
       localHash !== null && (entry ? localHash !== entry.hash : localHash !== remoteHash)
-    if (localChanged && !options.force) {
-      const remoteChanged = entry ? remoteHash !== entry.hash : true
+    // The sidecar is local work as much as the body is: a title edited while the body
+    // stayed put must not be replaced by the server's. Only ever a *change*, by the
+    // same rule as `diff.ts`: with nothing in the lock there is nothing to have changed
+    // from, and calling a first sidecar a change would make every adopted document a
+    // conflict that `status` reads as unchanged.
+    const metaChanged =
+      unreadableMeta !== null ||
+      (found !== null && entry !== null && !sameMeta(localMeta, entry.meta ?? null))
+    if ((localChanged || metaChanged) && !options.force) {
+      if (unreadableMeta) problems.push(unreadableMeta)
+      const remoteChanged = entry
+        ? remoteHash !== entry.hash || !sameMeta(fields, entry.meta ?? null)
+        : true
       kept.push({
         key: view.key,
         locale: view.locale,
@@ -196,17 +221,18 @@ export async function pull(
         remoteVersion: view.version,
         remoteHash,
         lock: entry,
-        metaChanged: false,
+        metaChanged,
       })
       continue
     }
-    const fields = normaliseMeta(metaOf(view))
     let path: string
     try {
       path = writeDoc(contentDir, view.key, view.locale, view.type as DocType, view.content, fields)
     } catch (cause) {
-      // A body the layout cannot hold is the server's problem to fix, not a reason to
-      // abandon the rest of the pull — and nothing about it goes into the lock.
+      // A body the layout cannot hold is the server's to fix; a path that runs through
+      // a symbolic link is this working tree's. Either way it is one document's problem
+      // and not a reason to abandon the rest of the pull — and nothing about it goes
+      // into the lock.
       problems.push((cause as Error).message)
       continue
     }
