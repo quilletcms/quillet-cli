@@ -58,6 +58,41 @@ export interface ArchiveReader {
 
 export const MANIFEST = 'manifest.json'
 
+/**
+ * An asset id as the CMS mints one: RFC 4648 base32, lower-cased, 26 characters
+ * (`assets/asset-id.ts`). An archive is a file somebody else may have written, and
+ * its `assets/index.json` is what names the paths a restore reads and the ids an
+ * upload puts in a URL — so every id is measured against this before it becomes
+ * either.
+ */
+export const ASSET_ID = /^[a-z2-7]{26}$/
+
+/** The id, or a refusal naming where the unusable one came from. */
+export function requireAssetId(id: string, where: string): string {
+  if (!ASSET_ID.test(id)) {
+    throw new CliError(`${where} names ${JSON.stringify(id)}, which is not an asset id`)
+  }
+  return id
+}
+
+/**
+ * The segments of a path inside an archive, refusing anything that could name a
+ * file outside it: an empty, `.` or `..` segment, a leading separator, a drive
+ * letter. Without this an asset id of `../../etc/passwd` in `assets/index.json`
+ * would be read off the machine running the restore, and uploaded.
+ */
+function safePath(path: string, source: string): string[] {
+  const segments = path.split(/[/\\]/)
+  const escaping =
+    segments.length === 0 ||
+    segments.some((segment) => segment === '' || segment === '.' || segment === '..') ||
+    /^[A-Za-z]:/.test(path)
+  if (escaping) {
+    throw new CliError(`${source} was asked for ${JSON.stringify(path)}, which is not a path in it`)
+  }
+  return segments
+}
+
 /** `envs/<env>/documents/<key>.<locale>.json` — the one place the layout is spelled out. */
 export function documentPath(env: string, key: string, locale: string): string {
   return `envs/${env}/documents/${key}.${locale}.json`
@@ -169,8 +204,11 @@ async function walk(root: string, at = ''): Promise<string[]> {
 
 function readerOver(root: string, source: string, unpackedInto?: string): ArchiveReader {
   const read = async (path: string) => {
+    // Outside the catch: a path that climbs out of the archive is a refusal of its
+    // own, not "the archive holds no such file".
+    const segments = safePath(path, source)
     try {
-      return await readFile(join(root, ...path.split('/')))
+      return await readFile(join(root, ...segments))
     } catch {
       throw new CliError(`${source} holds no ${path}`)
     }

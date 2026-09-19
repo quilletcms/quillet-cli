@@ -5,6 +5,7 @@ import type { components } from '../api/schema.js'
 import type { Io } from '../io.js'
 import {
   documentPath,
+  requireAssetId,
   type ArchiveWriter,
   type ArchivedDocument,
   type AssetView,
@@ -245,6 +246,8 @@ export async function exportProject(
     if (!cursor) break
   }
   assets.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  // Each id becomes a path inside the archive, so it is measured before it is one.
+  for (const asset of assets) requireAssetId(asset.id, `${project}'s asset list`)
   counts.assets = assets.length
   await writer.file('assets/index.json', json(assets.map(withoutUrl)))
   if (options.assets) {

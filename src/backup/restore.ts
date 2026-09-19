@@ -4,6 +4,7 @@ import type { components, paths } from '../api/schema.js'
 import type { Io } from '../io.js'
 import {
   documentPath,
+  requireAssetId,
   type ArchiveReader,
   type ArchivedDocument,
   type AssetView,
@@ -146,6 +147,9 @@ export async function planRestore(
   reader: ArchiveReader,
 ): Promise<RestorePlan> {
   const archived = await reader.json<AssetView[]>('assets/index.json')
+  // Before anything is read by id: an archived id becomes `assets/<id>` on the way
+  // to the bytes, and an id that is not one has no business naming a file.
+  for (const asset of archived) requireAssetId(asset.id, "the archive's asset index")
   const held = new Map<string, string>()
   for (const asset of await targetAssets(api, project)) {
     if (!held.has(asset.sha256)) held.set(asset.sha256, asset.id)
@@ -269,7 +273,9 @@ export async function restoreAsDrafts(
     }
     const asset = archived.get(plannedAsset.id)
     if (!asset) throw new CliError(`The archive's index has no ${plannedAsset.id}`)
-    const bytes = await reader.bytes(`assets/${asset.id}`)
+    const bytes = await reader.bytes(
+      `assets/${requireAssetId(asset.id, "the archive's asset index")}`,
+    )
     const form = new FormData()
     form.set('file', new Blob([bytes as BlobPart], { type: asset.mime }), asset.name)
     if (asset.alt) form.set('alt', asset.alt)

@@ -217,7 +217,7 @@ describe('pull', () => {
     const { api, calls } = server([
       { key: 'docs/intro', locale: 'en-US', type: 'md', content: '# Hello', version: 4 },
     ])
-    await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, {})
+    await pull(api, 'acme', 'main', dir, docsScope, ['en-US'], {}, { force: false })
     const asked = calls.filter((call) => call.path.startsWith(`${BASE}/documents/`))
     expect(asked.map((call) => call.path)).toContain(`${BASE}/documents/docs/intro`)
     expect(asked.some((call) => call.path.includes('%2F'))).toBe(false)

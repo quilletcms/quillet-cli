@@ -27,18 +27,25 @@ export const KEYS = [LISTED, INDEX, COMPONENT]
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
+/**
+ * Two asset ids shaped as the CMS mints them: RFC 4648 base32, lower-cased, 26
+ * characters. `AS1` sorts before `AS2`, so the archive's index order is theirs.
+ */
+export const AS1 = 'abcdefghijklmnopqrstuvwxyz'
+export const AS2 = 'bcdefghijklmnopqrstuvwxyz2'
+
 export const ASSET_BYTES: Record<string, Uint8Array> = {
-  as1: new TextEncoder().encode('the first file'),
-  as2: new TextEncoder().encode('the second file'),
+  [AS1]: new TextEncoder().encode('the first file'),
+  [AS2]: new TextEncoder().encode('the second file'),
 }
 
 export const ASSETS: AssetView[] = [
   {
-    id: 'as1',
+    id: AS1,
     name: 'one.png',
     mime: 'image/png',
-    size: ASSET_BYTES.as1.length,
-    sha256: sha256(ASSET_BYTES.as1),
+    size: ASSET_BYTES[AS1].length,
+    sha256: sha256(ASSET_BYTES[AS1]),
     width: 10,
     height: 10,
     animated: false,
@@ -52,11 +59,11 @@ export const ASSETS: AssetView[] = [
     updatedAt: AT,
   },
   {
-    id: 'as2',
+    id: AS2,
     name: 'two.pdf',
     mime: 'application/pdf',
-    size: ASSET_BYTES.as2.length,
-    sha256: sha256(ASSET_BYTES.as2),
+    size: ASSET_BYTES[AS2].length,
+    sha256: sha256(ASSET_BYTES[AS2]),
     width: null,
     height: null,
     animated: false,
@@ -96,8 +103,8 @@ export const ENVIRONMENTS: components['schemas']['EnvironmentView'][] = [
 /** Pointers at both assets, one two levels down and one inside an array. */
 export const bodyOf = (env: string, key: string, locale: string, version: number) => ({
   title: `${key} ${locale} v${version} in ${env}`,
-  hero: { image: { $asset: 'as1' } },
-  blocks: [{ kind: 'text', text: 'hi' }, { media: { $asset: 'as2' } }],
+  hero: { image: { $asset: AS1 } },
+  blocks: [{ kind: 'text', text: 'hi' }, { media: { $asset: AS2 } }],
 })
 
 export const documentView = (key: string, locale: string): DocumentView => ({
@@ -188,20 +195,24 @@ export function backupFake(options: FakeOptions = {}) {
       }
       return [404, { error: 'not_found', message: `No route for ${url.pathname}` }]
     },
-    'GET /one.png': () => [200, ASSET_BYTES[options.corruptAsset === 'as1' ? 'as2' : 'as1']],
-    'GET /two.pdf': () => [200, ASSET_BYTES[options.corruptAsset === 'as2' ? 'as1' : 'as2']],
+    'GET /one.png': () => [200, ASSET_BYTES[options.corruptAsset === AS1 ? AS2 : AS1]],
+    'GET /two.pdf': () => [200, ASSET_BYTES[options.corruptAsset === AS2 ? AS1 : AS2]],
   })
   return { ...fake, peak: () => peak }
 }
 
-/** A different project that already holds the bytes of `as1` under another id. */
+/** The ids the *target* project holds: the match for `AS1`, and the upload of `AS2`. */
+export const HELD_1 = 'cdefghijklmnopqrstuvwxyz23'
+export const NEW_AS2 = 'defghijklmnopqrstuvwxyz234'
+
+/** A different project that already holds the bytes of `AS1` under another id. */
 export function targetFake() {
   let folders = 0
   return fakeApi({
     'GET /api/v1/projects/target/assets': () => [
       200,
       {
-        items: [{ ...ASSETS[0], id: 'held-1', name: 'already-here.png', folderId: null }],
+        items: [{ ...ASSETS[0], id: HELD_1, name: 'already-here.png', folderId: null }],
         nextCursor: null,
         usage: { bytes: 14, quotaBytes: null },
       },
@@ -220,7 +231,7 @@ export function targetFake() {
         201,
         {
           ...ASSETS[1],
-          id: 'new-as2',
+          id: NEW_AS2,
           folderId: form.get('folder'),
           name: (form.get('file') as File).name,
         },
