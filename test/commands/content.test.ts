@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { content } from '../../src/commands/content.js'
 import { run } from '../../src/main.js'
-import { fakeApi } from '../helpers/fake-api.js'
+import { fakeApi, type Answer, type Route } from '../helpers/fake-api.js'
 import { fakeIo, stderrOf, stdoutOf } from '../helpers/fake-io.js'
 
 const env = {
@@ -226,38 +226,54 @@ describe('content get / put / delete', () => {
 })
 
 describe('content versions / restore / refs', () => {
+  const versions = {
+    items: [
+      {
+        number: 3,
+        contentHash: 'h3',
+        message: null,
+        createdBy: 'user:1',
+        createdAt: '2026-09-18T12:00:00.000Z',
+        publishedAt: null,
+        content: '# v3',
+      },
+      {
+        number: 2,
+        contentHash: 'h2',
+        message: 'two',
+        createdBy: 'user:1',
+        createdAt: '2026-09-17T12:00:00.000Z',
+        publishedAt: '2026-09-17T13:00:00.000Z',
+        content: '# v2',
+      },
+    ],
+    nextCursor: null,
+  }
+
+  /** What a restore walks: the history with bodies, the document, the save, the publish. */
+  const restoreRoutes = (): Record<string, Route> => ({
+    'GET /api/v1/projects/acme/envs/main/versions/*': (): Answer => [200, versions],
+    'GET /api/v1/projects/acme/envs/main/documents/*': (): Answer => [200, view('docs/intro')],
+    'PUT /api/v1/projects/acme/envs/main/documents/*': ({ body }): Answer => [
+      200,
+      view('docs/intro', { version: 4, ...(body as object) }),
+    ],
+    'POST /api/v1/projects/acme/envs/main/publish': ({ body }): Answer => [
+      200,
+      {
+        results: (body as { documents: { key: string }[] }).documents.map((document) => ({
+          ...document,
+          locale: 'en-US',
+          status: 'published',
+          version: 4,
+          publishedAt: '2026-09-18T12:00:00.000Z',
+        })),
+      },
+    ],
+  })
+
   it('versions lists newest first; restore writes the chosen body as a draft', async () => {
-    const versions = {
-      items: [
-        {
-          number: 3,
-          contentHash: 'h3',
-          message: null,
-          createdBy: 'user:1',
-          createdAt: '2026-09-18T12:00:00.000Z',
-          publishedAt: null,
-          content: '# v3',
-        },
-        {
-          number: 2,
-          contentHash: 'h2',
-          message: 'two',
-          createdBy: 'user:1',
-          createdAt: '2026-09-17T12:00:00.000Z',
-          publishedAt: '2026-09-17T13:00:00.000Z',
-          content: '# v2',
-        },
-      ],
-      nextCursor: null,
-    }
-    const { fetch, calls } = fakeApi({
-      'GET /api/v1/projects/acme/envs/main/versions/*': () => [200, versions],
-      'GET /api/v1/projects/acme/envs/main/documents/*': () => [200, view('docs/intro')],
-      'PUT /api/v1/projects/acme/envs/main/documents/*': ({ body }) => [
-        200,
-        view('docs/intro', { version: 4, ...(body as object) }),
-      ],
-    })
+    const { fetch, calls } = fakeApi(restoreRoutes())
     const io = fakeIo({ env, fetch })
     expect(await run(['content', 'versions', 'docs/intro'], io, [content])).toBe(0)
     expect(stdoutOf(io)).toBe(
@@ -269,7 +285,50 @@ describe('content versions / restore / refs', () => {
     expect(await run(['content', 'restore', 'docs/intro', '2'], r, [content])).toBe(0)
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.body).toEqual({ type: 'md', content: '# v2', message: 'Restored v2' })
-    expect(stdoutOf(r)).toBe('Restored docs/intro (en-US) v2 as v4.\n')
+    expect(stdoutOf(r)).toBe(
+      'Restored docs/intro (en-US) v2 as draft v4. ' +
+        'Run `quillet publish docs/intro` to make it live.\n',
+    )
+    // A restore writes a draft and stops there: nothing went live.
+    expect(calls.some((c) => c.path.endsWith('/publish'))).toBe(false)
+  })
+  it('restore --publish makes the draft it just wrote live, and says so', async () => {
+    const { fetch, calls } = fakeApi(restoreRoutes())
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'restore', 'docs/intro', '2', '--publish'], io, [content])).toBe(0)
+    const published = calls.find((c) => c.path.endsWith('/publish'))!
+    expect(published.body).toEqual({ documents: [{ key: 'docs/intro' }] })
+    // The publish comes after the save, not before it.
+    expect(calls.findIndex((c) => c.method === 'PUT')).toBeLessThan(calls.indexOf(published))
+    expect(stdoutOf(io)).toBe('Restored docs/intro (en-US) v2 as v4 and published it.\n')
+  })
+  it('restore --json is the written view, and says whether it published', async () => {
+    const draft = fakeIo({ env, fetch: fakeApi(restoreRoutes()).fetch })
+    expect(await run(['content', 'restore', 'docs/intro', '2', '--json'], draft, [content])).toBe(0)
+    expect(JSON.parse(stdoutOf(draft))).toMatchObject({
+      key: 'docs/intro',
+      version: 4,
+      content: '# v2',
+      published: false,
+    })
+    expect(stderrOf(draft)).toBe('')
+    const live = fakeIo({ env, fetch: fakeApi(restoreRoutes()).fetch })
+    expect(
+      await run(['content', 'restore', 'docs/intro', '2', '--publish', '--json'], live, [content]),
+    ).toBe(0)
+    expect(JSON.parse(stdoutOf(live)).published).toBe(true)
+  })
+  it('restore --publish sends the locale the run resolved', async () => {
+    const { fetch, calls } = fakeApi(restoreRoutes())
+    const io = fakeIo({ env, fetch })
+    expect(
+      await run(['content', 'restore', 'docs/intro', '2', '--publish', '--locale', 'de-DE'], io, [
+        content,
+      ]),
+    ).toBe(0)
+    expect(calls.find((c) => c.path.endsWith('/publish'))!.body).toEqual({
+      documents: [{ key: 'docs/intro', locale: 'de-DE' }],
+    })
   })
   it('restore refuses a version the history does not hold', async () => {
     const { fetch } = fakeApi({

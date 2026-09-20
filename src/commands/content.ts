@@ -5,6 +5,7 @@ import { ApiError, UsageError } from '../api/errors.js'
 import type { components } from '../api/schema.js'
 import type { CommandGroup, Context } from '../main.js'
 import { validKey } from '../sync/layout.js'
+import { publishDocuments } from './publish.js'
 
 type DocumentView = components['schemas']['DocumentView']
 type VersionView = components['schemas']['VersionView']
@@ -312,7 +313,8 @@ export const content: CommandGroup = {
       // `--version` cannot be a flag here: the program's own `--version` is parsed
       // before a subcommand is dispatched, so it would print the CLI's version and exit.
       .argument('<version>', 'the version to restore')
-      .action(async (key: string, version: string) => {
+      .option('--publish', 'publish the restored body too, rather than leaving a draft')
+      .action(async (key: string, version: string, options: { publish?: boolean }) => {
         requireKey(key)
         const number = Number(version)
         if (!Number.isInteger(number) || number < 1) {
@@ -330,10 +332,21 @@ export const content: CommandGroup = {
             body: { type: view.type, content: chosen.content, message: `Restored v${number}` },
           }),
         )
-        ctx.out.done(
-          `Restored ${key} (${locale ?? written.locale}) v${number} as v${written.version}.`,
-          written,
-        )
+        const at = `${key} (${locale ?? written.locale})`
+        // The draft is the restore; making it live is a second decision, which is why
+        // the summary names the command that takes it when `--publish` did not.
+        if (!options.publish) {
+          return ctx.out.done(
+            `Restored ${at} v${number} as draft v${written.version}. ` +
+              `Run \`quillet publish ${key}\` to make it live.`,
+            { ...written, published: false },
+          )
+        }
+        await publishDocuments(ctx, [{ key, ...(locale ? { locale } : {}) }])
+        ctx.out.done(`Restored ${at} v${number} as v${written.version} and published it.`, {
+          ...written,
+          published: true,
+        })
       })
 
     group

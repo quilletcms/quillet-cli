@@ -102,7 +102,8 @@ Some details worth knowing before you reach for `--help`:
   (`_schemas/hero`) and singletons (`_singletons/nav`) are documents too, written with the same
   `content` commands; `schemas get|put|delete` is sugar over `_schemas/`.
 - `content restore <key> <version>` takes the version as a **positional argument** —
-  `--version` belongs to the program itself.
+  `--version` belongs to the program itself. It writes the old body back as a new draft
+  and says so; `--publish` makes that draft live in the same run.
 - `publish` shows what else changes before it asks; `--impact` prints that and stops. Publishing
   one document, what its preflight would refuse is refused before anything is sent; in a batch the
   preflight warns and the publish decides, since the batch is validated as one release.
