@@ -188,6 +188,11 @@ and committed, and throws the staged import away. Documents the schemas now in f
 are restored anyway and reported as warnings on stderr; if one environment's transaction fails the
 others still commit, the failures are named, and the exit code is 3.
 
+Restoring into one environment asks `auth/me` first, so a `cli` key minted for another environment
+is refused before anything is staged, with
+`This key is bound to <env>; restoring into <target> needs a project-wide cli key or a personal token.`
+and exit 4. A personal token and a project-wide key go straight through, on both paths.
+
 `--as-drafts` is the fallback for a CMS without the import route, and is lossy:
 
 > Version history, asset ids and timestamps are not restored by this command.

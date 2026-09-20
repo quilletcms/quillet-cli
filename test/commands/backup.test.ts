@@ -6,7 +6,7 @@ import { openReader } from '../../src/backup/archive.js'
 import { backup } from '../../src/commands/backup.js'
 import { run } from '../../src/main.js'
 import { fakeIo, stderrOf, stdoutOf } from '../helpers/fake-io.js'
-import { backupFake, targetFake } from '../backup/fixtures.js'
+import { backupFake, keyMe, targetFake } from '../backup/fixtures.js'
 
 const source = {
   QUILLET_API_URL: 'https://cms.test',
@@ -165,6 +165,26 @@ describe('quillet restore --as-drafts', () => {
     expect(plan.folders).toEqual(['media/photos'])
     expect(plan.assets).toHaveLength(2)
     expect(plan.documents).toHaveLength(6)
+  })
+
+  it('refuses a key bound to another environment before it plans anything', async () => {
+    const archive = await archiveFile()
+    const fake = targetFake({ me: keyMe('staging') })
+    const io = fakeIo({ env: into, fetch: fake.fetch })
+    expect(await run(['restore', archive, '--as-drafts', '--yes'], io, [backup])).toBe(4)
+    expect(stderrOf(io)).toBe(
+      'This key is bound to staging; restoring into main needs a project-wide cli key ' +
+        'or a personal token.\n',
+    )
+    // The plan reads the project; the refusal comes before even that.
+    expect(fake.calls.map((call) => call.path)).toEqual(['/api/v1/auth/me'])
+  })
+
+  it('lets a key bound to the target environment through', async () => {
+    const archive = await archiveFile()
+    const io = fakeIo({ env: into, fetch: targetFake({ me: keyMe('main') }).fetch })
+    expect(await run(['restore', archive, '--as-drafts', '--yes'], io, [backup])).toBe(0)
+    expect(stdoutOf(io)).toContain('Restored into target/main:')
   })
 
   it('refuses a path that is not an archive', async () => {

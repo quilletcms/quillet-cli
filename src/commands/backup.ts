@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { must } from '../api/client.js'
-import { ApiError, CliError, DecisionError, UsageError } from '../api/errors.js'
+import { ApiError, AuthError, CliError, DecisionError, UsageError } from '../api/errors.js'
 import { openReader, openWriter, type ArchiveReader } from '../backup/archive.js'
 import { exportProject } from '../backup/export.js'
 import {
@@ -66,6 +66,22 @@ function sayWarnings(ctx: Context, view: ImportCommitView): void {
 }
 
 /**
+ * A `cli` key minted for one environment writes into that one and nowhere else, so a
+ * restore aimed anywhere else is refused before anything is staged rather than by the
+ * first write that lands. `auth/me` is the one question that answers it — the same
+ * call `whoami` makes. A personal token and a project-wide key reach every
+ * environment and go straight through.
+ */
+async function assertKeyReaches(ctx: Context, target: string): Promise<void> {
+  const me = must(await ctx.api().GET('/api/v1/auth/me'))
+  if (me.kind !== 'key' || me.env === null || me.env === target) return
+  throw new AuthError(
+    `This key is bound to ${me.env}; restoring into ${target} needs a project-wide cli key ` +
+      'or a personal token.',
+  )
+}
+
+/**
  * Every archive environment has to exist in the target project before anything is
  * staged, so a restore of four environments into a project missing one of them is a
  * usage error rather than a refusal half way through (spec §8.3).
@@ -97,6 +113,7 @@ async function asDrafts(
   const project = ctx.project()
   // The target environment is the global --env; the archive's own is chosen from it.
   const env = ctx.env()
+  await assertKeyReaches(ctx, env)
   const plan = await planRestore(api, project, env, reader)
 
   const uploads = plan.assets.filter((asset) => asset.action === 'upload').length
@@ -143,7 +160,8 @@ async function throughImport(
   // works in does not silently shrink a whole-project restore to one environment.
   // Without the flag every archive environment goes into the one of its own name.
   const target = ctx.flags.env
-  if (!target) await assertEnvironments(ctx, reader)
+  if (target) await assertKeyReaches(ctx, target)
+  else await assertEnvironments(ctx, reader)
 
   const { staged, environments } = await stageOrSayThereIsNoRoute(ctx, reader, target)
   const needed = staged.assets.needed.length
