@@ -46,7 +46,7 @@ the API URL in force. With none of them, the command exits 4 and says which to s
 Which token you need depends on the command: `envs create` and `envs delete` are owner routes, and
 an API key is refused them by design with `This needs the owner role, which an API key never has.`
 followed by `Sign in with a personal token to do this.` Everything else works with a `cli` key
-holding the right scopes (`content:read`, `content:write`, `content:publish`, `assets:write`).
+holding the right scopes (`content:read`, `content:write`, `content:publish`, `assets:private`).
 
 ## Configure
 
@@ -100,9 +100,11 @@ Some details worth knowing before you reach for `--help`:
 
 - A document key is a path like `docs/intro`. Folder settings (`docs/_index`), components
   (`_schemas/hero`) and singletons (`_singletons/nav`) are documents too, written with the same
-  `content` commands; `schemas get|put|delete` is sugar over `_schemas/`.
+  `content` commands; `schemas get|put|delete` is sugar over `_schemas/`. `content list` hides
+  folder settings the way the dashboard's tree does — `--include-index` lists them too.
 - `content restore <key> <version>` takes the version as a **positional argument** —
-  `--version` belongs to the program itself.
+  `--version` belongs to the program itself. It writes the old body back as a new draft
+  and says so; `--publish` makes that draft live in the same run.
 - `publish` shows what else changes before it asks; `--impact` prints that and stops. Publishing
   one document, what its preflight would refuse is refused before anything is sent; in a batch the
   preflight warns and the publish decides, since the batch is validated as one release.
@@ -120,6 +122,12 @@ quillet diff                                       # what moved, and where
 quillet push --publish                             # send local changes, publish what changed
 quillet pull                                       # bring the working copy up to the server
 ```
+
+`init` is idempotent: run in a repository that already has a `sync` section it keeps the section,
+says `Using the sync section already in .quilletrc.` on stderr and goes on to the pull, so a fresh
+checkout still gets its `quillet.lock`. A flag that disagrees with the section is refused and names
+the value that does: `Already set up with contentDir "content"; you passed --content-dir
+seed/content. Edit sync in .quilletrc.`
 
 **Layout.** `<contentDir>/<key>.<locale>.<ext>`, with `ext` `json`, `md` or `txt` by document
 type. A folder's settings live at `<contentDir>/<folder>/_index.<locale>.json` (the root's at
@@ -186,6 +194,11 @@ reproduces a state rather than merging into one. `--dry-run` stages, prints what
 and committed, and throws the staged import away. Documents the schemas now in force would refuse
 are restored anyway and reported as warnings on stderr; if one environment's transaction fails the
 others still commit, the failures are named, and the exit code is 3.
+
+Restoring into one environment asks `auth/me` first, so a `cli` key minted for another environment
+is refused before anything is staged, with
+`This key is bound to <env>; restoring into <target> needs a project-wide cli key or a personal token.`
+and exit 4. A personal token and a project-wide key go straight through, on both paths.
 
 `--as-drafts` is the fallback for a CMS without the import route, and is lossy:
 

@@ -4,7 +4,7 @@ import { abort, commit, stage, state, uploadNeeded } from '../../src/backup/impo
 import { NO_IMPORT_ROUTE, backup } from '../../src/commands/backup.js'
 import { run } from '../../src/main.js'
 import { fakeIo, stderrOf, stdoutOf } from '../helpers/fake-io.js'
-import { AS1, AS2, ASSET_BYTES, backupArchive, backupFake, importFake } from './fixtures.js'
+import { AS1, AS2, ASSET_BYTES, backupArchive, backupFake, importFake, keyMe } from './fixtures.js'
 
 const apiOver = (fetch: typeof globalThis.fetch) =>
   createApi({
@@ -224,6 +224,29 @@ describe('quillet restore, through the import route', () => {
     const lossy = fakeIo({ env: into, fetch: targetFake().fetch })
     expect(await run(['restore', archive, '--as-drafts', '--yes'], lossy, [backup])).toBe(0)
     expect(stdoutOf(lossy)).toContain('Restored into target/main:')
+  })
+
+  it('refuses a key bound to another environment before it stages anything', async () => {
+    const archive = await archiveFile()
+    const fake = importFake({ me: keyMe('staging') })
+    const io = fakeIo({ env: into, fetch: fake.fetch })
+    expect(await run(['restore', archive, '--env', 'main', '--yes'], io, [backup])).toBe(4)
+    expect(stderrOf(io)).toBe(
+      'This key is bound to staging; restoring into main needs a project-wide cli key ' +
+        'or a personal token.\n',
+    )
+    // Nothing was staged: the refusal comes before the archive is sent.
+    expect(fake.calls.some((call) => call.path.includes('/import'))).toBe(false)
+  })
+
+  it('lets a key bound to the target, an unbound key and a person through', async () => {
+    const archive = await archiveFile()
+    for (const me of [keyMe('main'), keyMe(null), undefined]) {
+      const fake = importFake({ me })
+      const io = fakeIo({ env: into, fetch: fake.fetch })
+      expect(await run(['restore', archive, '--env', 'main', '--yes'], io, [backup])).toBe(0)
+      expect(fake.store.committed).toEqual(['main'])
+    }
   })
 
   it('refuses --publish without --as-drafts', async () => {

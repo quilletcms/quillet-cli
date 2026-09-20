@@ -215,13 +215,33 @@ export function backupFake(options: FakeOptions = {}) {
 }
 
 /** The ids the *target* project holds: the match for `AS1`, and the upload of `AS2`. */
+/** `auth/me` for the credential a restore runs with: a person, who reaches everything. */
+export const PERSON_ME = {
+  id: 'u1',
+  email: 'ann@example.test',
+  name: 'Ann',
+  kind: 'user',
+  via: 'token',
+}
+
+/** The other half of that union: a `cli` key, bound to one environment or to none. */
+export const keyMe = (env: string | null) => ({
+  kind: 'key',
+  keyId: 'qk_1',
+  name: 'deploy',
+  project: 'target',
+  env,
+  scopes: ['content:read', 'content:write', 'content:publish'],
+})
+
 export const HELD_1 = 'cdefghijklmnopqrstuvwxyz23'
 export const NEW_AS2 = 'defghijklmnopqrstuvwxyz234'
 
 /** A different project that already holds the bytes of `AS1` under another id. */
-export function targetFake() {
+export function targetFake(options: { me?: unknown } = {}) {
   let folders = 0
   return fakeApi({
+    'GET /api/v1/auth/me': (): Answer => [200, options.me ?? PERSON_ME],
     'GET /api/v1/projects/target/assets': () => [
       200,
       {
@@ -331,6 +351,8 @@ export interface ImportFakeOptions {
   noRoute?: boolean
   /** The environments the target project holds; both of the archive's by default. */
   environments?: string[]
+  /** What `auth/me` answers for the credential in force; a person by default. */
+  me?: unknown
 }
 
 const EXPIRES = '2026-09-18T13:00:00.000Z'
@@ -369,6 +391,7 @@ export function importFake(options: ImportFakeOptions = {}) {
     },
   })
   const fake = fakeApi({
+    'GET /api/v1/auth/me': (): Answer => [200, options.me ?? PERSON_ME],
     'GET /api/v1/projects/target/environments': () => [
       200,
       options.environments
