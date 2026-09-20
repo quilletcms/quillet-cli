@@ -46,7 +46,7 @@ the API URL in force. With none of them, the command exits 4 and says which to s
 Which token you need depends on the command: `envs create` and `envs delete` are owner routes, and
 an API key is refused them by design with `This needs the owner role, which an API key never has.`
 followed by `Sign in with a personal token to do this.` Everything else works with a `cli` key
-holding the right scopes (`content:read`, `content:write`, `content:publish`, `assets:write`).
+holding the right scopes (`content:read`, `content:write`, `content:publish`, `assets:private`).
 
 ## Configure
 
