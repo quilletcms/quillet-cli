@@ -84,6 +84,22 @@ describe('content list', () => {
     ])
     expect(stdoutOf(io)).toContain('de-DE')
   })
+  it('--include-index asks for the folder settings the listing hides', async () => {
+    const seen: (string | null)[] = []
+    const { fetch } = fakeApi({
+      'GET /api/v1/projects/acme/envs/main/documents': ({ url }): Answer => {
+        seen.push(url.searchParams.get('includeIndex'))
+        return [200, { items: [view('docs/_index', { type: 'json' })], nextCursor: null }]
+      },
+    })
+    const io = fakeIo({ env, fetch })
+    expect(await run(['content', 'list', '--include-index'], io, [content])).toBe(0)
+    expect(stdoutOf(io)).toContain('docs/_index')
+    const plain = fakeIo({ env, fetch })
+    expect(await run(['content', 'list'], plain, [content])).toBe(0)
+    // Asked for only when it is asked for: the flag is the whole difference.
+    expect(seen).toEqual(['true', null])
+  })
   it('--json prints the items and nothing else', async () => {
     const { fetch } = fakeApi({
       'GET /api/v1/projects/acme/envs/main/documents': () => [

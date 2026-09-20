@@ -100,6 +100,22 @@ describe('quillet help --json', () => {
     expect(workQueue.options[0]).toMatchObject({ flags: '--view <view>', default: 'unpublished' })
   })
 
+  it('carries a flag the moment a command grows one, having been told nothing', async () => {
+    const root = JSON.parse((await describeTree('help', '--json')).stdout) as RootDescription
+    const content = child(root, 'content')
+    expect(child(content, 'list').options.map((option) => option.flags)).toEqual([
+      '--type <type>',
+      '--all-locales',
+      '--include-index',
+    ])
+    const restore = child(content, 'restore')
+    expect(restore.arguments.map((argument) => argument.name)).toEqual(['key', 'version'])
+    expect(restore.options.map((option) => option.flags)).toEqual(['--publish'])
+    // The tree is read off commander, so `--help` and the document cannot drift apart.
+    const printed = await describeTree('help', 'content', 'restore')
+    expect(printed.stdout).toContain('--publish')
+  })
+
   it('scopes to a group or to one command, and refuses a name it has no command for', async () => {
     const root = JSON.parse((await describeTree('help', '--json')).stdout) as RootDescription
     const scoped = await describeTree('help', 'content', '--json')

@@ -155,8 +155,14 @@ export const content: CommandGroup = {
       .argument('[prefix]', 'only keys under this folder')
       .option('--type <type>', 'only json, md or text documents')
       .option('--all-locales', 'repeat the listing for every locale of the project')
+      // The listing leaves folder settings out, the way the dashboard's tree does;
+      // this is how a script asks for them without knowing the folders by name.
+      .option('--include-index', "include each folder's _index document")
       .action(
-        async (prefix: string | undefined, options: { type?: string; allLocales?: boolean }) => {
+        async (
+          prefix: string | undefined,
+          options: { type?: string; allLocales?: boolean; includeIndex?: boolean },
+        ) => {
           const api = ctx.api()
           const type = options.type as DocumentType | undefined
           const locales = options.allLocales
@@ -178,6 +184,7 @@ export const content: CommandGroup = {
                         ...(prefix ? { prefix } : {}),
                         ...(type ? { type } : {}),
                         ...(locale ? { locale } : {}),
+                        ...(options.includeIndex ? { includeIndex: 'true' as const } : {}),
                         ...(cursor ? { cursor } : {}),
                       },
                     },

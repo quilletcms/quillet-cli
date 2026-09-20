@@ -100,7 +100,8 @@ Some details worth knowing before you reach for `--help`:
 
 - A document key is a path like `docs/intro`. Folder settings (`docs/_index`), components
   (`_schemas/hero`) and singletons (`_singletons/nav`) are documents too, written with the same
-  `content` commands; `schemas get|put|delete` is sugar over `_schemas/`.
+  `content` commands; `schemas get|put|delete` is sugar over `_schemas/`. `content list` hides
+  folder settings the way the dashboard's tree does — `--include-index` lists them too.
 - `content restore <key> <version>` takes the version as a **positional argument** —
   `--version` belongs to the program itself. It writes the old body back as a new draft
   and says so; `--publish` makes that draft live in the same run.
