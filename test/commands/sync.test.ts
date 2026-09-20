@@ -576,11 +576,51 @@ describe('init', () => {
     expect(existsSync(join(root, 'cms', 'docs', 'intro.en-US.md'))).toBe(true)
   })
 
-  it('refuses a repository that is already set up', async () => {
+  it('run again with nothing to change, it keeps the section and pulls', async () => {
     const root = repo({})
     const shell = io(root, pullRoutes())
-    expect(await run(['init', '--scope', 'docs/'], shell, [sync])).toBe(2)
-    expect(stderrOf(shell)).toContain('Already set up; edit sync in .quilletrc')
+    expect(await run(['init'], shell, [sync])).toBe(0)
+    expect(stderrOf(shell)).toContain('Using the sync section already in .quilletrc.')
+    // The section is exactly as it was, and the lock the first run never wrote is there.
+    expect(JSON.parse(readFileSync(join(root, '.quilletrc'), 'utf8')).sync).toEqual({
+      contentDir: 'content',
+      scope: [{ prefix: 'docs/' }],
+    })
+    expect(existsSync(join(root, LOCK_FILE))).toBe(true)
+    expect(stdoutOf(shell)).toContain('wrote content/docs/intro.en-US.md')
+  })
+
+  it('takes flags that say what the section already says, slash or no slash', async () => {
+    const root = repo({})
+    const shell = io(root, pullRoutes())
+    expect(await run(['init', '--scope', 'docs', '--content-dir', 'content'], shell, [sync])).toBe(
+      0,
+    )
+    expect(existsSync(join(root, LOCK_FILE))).toBe(true)
+    // Nothing was asked: a repository that is set up has nothing to ask about.
+    expect(shell.prompts).toEqual([])
+  })
+
+  it('names the value that conflicts with the section it found', async () => {
+    const dir = io(repo({}), pullRoutes())
+    expect(await run(['init', '--content-dir', 'seed/content'], dir, [sync])).toBe(2)
+    expect(stderrOf(dir)).toBe(
+      'Already set up with contentDir "content"; you passed --content-dir seed/content. ' +
+        'Edit sync in .quilletrc.\n',
+    )
+    const scope = io(repo({}), pullRoutes())
+    expect(await run(['init', '--scope', 'blog/'], scope, [sync])).toBe(2)
+    expect(stderrOf(scope)).toBe(
+      'Already set up with scope "docs/"; you passed --scope blog/. Edit sync in .quilletrc.\n',
+    )
+    const locales = io(
+      repo({ sync: { contentDir: 'content', scope: [{ prefix: 'docs/', locales: ['en-US'] }] } }),
+      pullRoutes(),
+    )
+    expect(await run(['init', '--locales', 'de-DE'], locales, [sync])).toBe(2)
+    expect(stderrOf(locales)).toBe(
+      'Already set up with locales "en-US"; you passed --locales de-DE. Edit sync in .quilletrc.\n',
+    )
   })
 
   it('refuses a content directory that holds files outside the scope, naming them', async () => {

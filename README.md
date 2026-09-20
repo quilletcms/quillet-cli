@@ -122,6 +122,12 @@ quillet push --publish                             # send local changes, publish
 quillet pull                                       # bring the working copy up to the server
 ```
 
+`init` is idempotent: run in a repository that already has a `sync` section it keeps the section,
+says `Using the sync section already in .quilletrc.` on stderr and goes on to the pull, so a fresh
+checkout still gets its `quillet.lock`. A flag that disagrees with the section is refused and names
+the value that does: `Already set up with contentDir "content"; you passed --content-dir
+seed/content. Edit sync in .quilletrc.`
+
 **Layout.** `<contentDir>/<key>.<locale>.<ext>`, with `ext` `json`, `md` or `txt` by document
 type. A folder's settings live at `<contentDir>/<folder>/_index.<locale>.json` (the root's at
 `<contentDir>/_index.<locale>.json`), components at `<contentDir>/_schemas/<name>.<locale>.json`
