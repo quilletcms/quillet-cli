@@ -10,6 +10,7 @@ import {
   requireSync,
   writeConfigFile,
   type Config,
+  type SyncConfig,
   type SyncScope,
 } from '../config.js'
 import type { CommandGroup, Context } from '../main.js'
@@ -141,12 +142,62 @@ async function askFor(
 /** A folder path the scope can hold: always slash-terminated. */
 const asPrefix = (raw: string) => (raw.endsWith('/') ? raw : `${raw}/`)
 
+/** The comma-separated list a flag carries, trimmed, with the empties dropped. */
+const listOf = (raw: string | undefined): string[] =>
+  raw
+    ?.split(',')
+    .map((item) => item.trim())
+    .filter(Boolean) ?? []
+
+const conflict = (held: string, flag: string, passed: string) =>
+  new UsageError(
+    `Already set up with ${held}; you passed ${flag} ${passed}. Edit sync in .quilletrc.`,
+  )
+
+/**
+ * What the flags say, measured against the section that is already there.
+ *
+ * `init` run a second time is usually somebody making sure — a fresh checkout, a
+ * half-finished setup, the line out of the README again — so a flag that says what
+ * the section already says is no argument at all. A flag that says something else is,
+ * and the refusal names the value that disagrees rather than the command.
+ */
+function assertSaysTheSame(
+  sync: SyncConfig,
+  options: { contentDir?: string; scope?: string[]; locales?: string },
+): void {
+  if (options.contentDir !== undefined && options.contentDir !== sync.contentDir) {
+    throw conflict(`contentDir "${sync.contentDir}"`, '--content-dir', options.contentDir)
+  }
+  const held = sync.scope.map((entry) => entry.prefix)
+  const asked = (options.scope ?? []).map((raw) => asPrefix(raw.trim()))
+  if (asked.length && asked.join(', ') !== held.join(', ')) {
+    throw conflict(`scope "${held.join(', ')}"`, '--scope', asked.join(' '))
+  }
+  const locales = listOf(options.locales)
+  if (locales.length) {
+    const same = sync.scope.every((entry) => (entry.locales ?? []).join(',') === locales.join(','))
+    if (!same) {
+      const heldLocales = [...new Set(sync.scope.flatMap((entry) => entry.locales ?? []))]
+      const what = heldLocales.length ? `locales "${heldLocales.join(', ')}"` : 'every locale'
+      throw conflict(what, '--locales', locales.join(','))
+    }
+  }
+}
+
 async function init(
   ctx: Context,
   options: { contentDir?: string; scope?: string[]; locales?: string },
 ): Promise<void> {
   const config = ctx.config()
-  if (config.sync) throw new UsageError('Already set up; edit sync in .quilletrc')
+  // Setting up twice writes nothing the second time, but the pull still runs: what
+  // `init` leaves behind is a section *and* a lock, and a checkout that has the one
+  // without the other is exactly what running it again is for.
+  if (config.sync) {
+    assertSaysTheSame(config.sync, options)
+    ctx.out.warn('Using the sync section already in .quilletrc.')
+    return pull(ctx, { force: false })
+  }
   const file = config.file ?? join(ctx.io.cwd, '.quilletrc')
 
   const apiUrl = config.apiUrl ?? (await askFor(ctx, 'The CMS to talk to', requireApiUrl))
@@ -173,13 +224,10 @@ async function init(
       )
     }
   }
-  const locales = options.locales
-    ?.split(',')
-    .map((l) => l.trim())
-    .filter(Boolean)
+  const locales = listOf(options.locales)
   const scope: SyncScope[] = prefixes.map((prefix) => ({
     prefix,
-    ...(locales?.length ? { locales } : {}),
+    ...(locales.length ? { locales } : {}),
   }))
   const contentDir = options.contentDir ?? 'content'
   const absolute = resolve(dirname(file), contentDir)

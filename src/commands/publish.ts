@@ -13,6 +13,23 @@ const UNPUBLISH = '/api/v1/projects/{project}/envs/{env}/unpublish' as const
 
 const where = (ctx: Context) => ({ project: ctx.project(), env: ctx.env() })
 
+/**
+ * The publish route itself: one transaction, one instant, whatever the caller names.
+ *
+ * `publish` reads the impact and asks before it calls this; a command that has
+ * already decided — `content restore --publish`, which has just written the draft it
+ * is making live — calls it on its own, so there is one place the CLI publishes from.
+ */
+export async function publishDocuments(
+  ctx: Context,
+  documents: Array<{ key: string; locale?: string }>,
+): Promise<PublishResult[]> {
+  const { results } = must(
+    await ctx.api().POST(PUBLISH, { params: { path: where(ctx) }, body: { documents } }),
+  )
+  return results
+}
+
 /** What became of one document, in a sentence. */
 function resultLine(result: PublishResult): string {
   const at = `${result.key} (${result.locale})`
@@ -90,11 +107,9 @@ export const publish: CommandGroup = {
         // Publishing is not destructive, so a run without a terminal goes ahead.
         if (ctx.io.isTTY) await ctx.confirm(`Publish ${keys.length} documents?`)
 
-        const { results } = must(
-          await api.POST(PUBLISH, {
-            params: { path: where(ctx) },
-            body: { documents: keys.map((key) => ({ key, ...(locale ? { locale } : {}) })) },
-          }),
+        const results = await publishDocuments(
+          ctx,
+          keys.map((key) => ({ key, ...(locale ? { locale } : {}) })),
         )
         if (ctx.flags.json) return ctx.out.json({ impact: impacts, results })
         if (ctx.flags.quiet) return
