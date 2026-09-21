@@ -202,11 +202,21 @@ and exit 4. A personal token and a project-wide key go straight through, on both
 
 `--as-drafts` is the fallback for a CMS without the import route, and is lossy:
 
-> Version history, asset ids and timestamps are not restored by this command.
+> Version history and timestamps are not restored by this command, and every file is given a new
+> asset id; the asset URLs in Markdown bodies are rewritten to those ids and to this project's slug.
 
 It matches files by sha256 and uploads only what is missing, rebuilds the folder name paths it
 needs, and writes the newest archived body of every document as a new draft (`--publish` publishes
-what the archive had published). It writes into the environment `--env` names, taking the archive's
+what the archive had published).
+
+A file keeps its bytes and loses its id, so a body that names one by URL —
+`/d/v1/<slug>/assets/<id>`, with or without an origin in front of it, which is how a Markdown image
+points at a file — is rewritten to the id the target now holds and to the target's own slug, always
+in the relative form and with any query string left as it was. A URL naming another project is left
+alone, and so is one naming a file the archive did not carry: those are counted and the summary
+says `<n> asset references could not be rewritten.` An archive written before backups recorded the
+project's slug has no slug to rewrite from, and its URLs keep the slug they have while their ids
+are rewritten. It writes into the environment `--env` names, taking the archive's
 environment of the same key when it has one, else the archive's default. A CMS with no import route
 says so and stops unless `--as-drafts` was given.
 

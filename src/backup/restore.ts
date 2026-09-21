@@ -10,6 +10,7 @@ import {
   type AssetView,
   type EnvironmentView,
   type FolderView,
+  type ProjectView,
 } from './archive.js'
 
 type AssetPage = components['schemas']['AssetPage']
@@ -52,6 +53,8 @@ export interface RestoreCounts {
   updated: number
   unchanged: number
   published: number
+  /** Asset URLs in a body that named a file this restore could not point anywhere. */
+  unresolved: number
 }
 
 /** `sync/bulk` takes 500 documents at a time (spec §7.5); `publish` takes 200 (§6). */
@@ -60,21 +63,93 @@ const PUBLISH = 200
 const PAGE = '100'
 
 /** The sentence a restore prints before it does anything (spec §8.3). */
-export const LOSSY = 'Version history, asset ids and timestamps are not restored by this command.'
+export const LOSSY =
+  'Version history and timestamps are not restored by this command, and every file is ' +
+  'given a new asset id; the asset URLs in Markdown bodies are rewritten to those ids ' +
+  "and to this project's slug."
 
-/** Every `{ "$asset": "<old>" }`, at any depth, pointed at the id the target holds. */
-export function rewriteAssetPointers(body: unknown, map: Map<string, string>): unknown {
-  if (Array.isArray(body)) return body.map((value) => rewriteAssetPointers(value, map))
-  if (body && typeof body === 'object') {
-    return Object.fromEntries(
-      Object.entries(body as Record<string, unknown>).map(([key, value]) =>
-        key === '$asset' && typeof value === 'string'
-          ? [key, map.get(value) ?? value]
-          : [key, rewriteAssetPointers(value, map)],
-      ),
-    )
+/**
+ * An asset as a body's text names one: `/d/v1/<slug>/assets/<id>`, with any origin in
+ * front of it and any query behind — the delivery route of `openapi.json`, whose id is
+ * the 26-character base32 of `archive.ts`. The origin is optional because a Markdown
+ * body written against this CMS carries the relative form, and the absolute one only
+ * from before it did.
+ *
+ * Every part is a character class that cannot cross the separator after it, so the
+ * match walks the string once per starting point and no input makes it backtrack.
+ */
+const ASSET_URL =
+  /(?:https?:\/\/[^\s/"'<>]+)?\/d\/v1\/([A-Za-z0-9][A-Za-z0-9._-]*)\/assets\/([a-z2-7]{26})(?![a-z2-7])/g
+
+/** The slug a body's asset URLs carry, and the one they should carry after a restore. */
+export interface AssetSlugs {
+  /**
+   * The archive's own project slug, or `null` for an archive that records none — one
+   * written before `project.json` carried it. A URL naming any other project is left
+   * alone; when the archive's slug is unknown there is nothing to tell the two apart,
+   * so every URL keeps the slug it has and only its id is rewritten.
+   */
+  from: string | null
+  /** The slug of the project being restored into. */
+  into: string
+}
+
+/**
+ * One string with every asset URL of `slugs.from` pointed at the file the target holds,
+ * always in the relative form, and the count of the ones that could not be: an id the
+ * restore did not re-upload is left exactly as it was rather than pointed at nothing.
+ * The query string is never part of the match, so it survives untouched.
+ */
+export function rewriteAssetUrls(
+  body: string,
+  map: Map<string, string>,
+  slugs: AssetSlugs,
+): { body: string; unresolved: number } {
+  let unresolved = 0
+  const rewritten = body.replace(ASSET_URL, (whole, slug: string, id: string) => {
+    if (slugs.from !== null && slug !== slugs.from) return whole
+    const held = map.get(id)
+    if (held === undefined) {
+      unresolved += 1
+      return whole
+    }
+    return `/d/v1/${slugs.from === null ? slug : slugs.into}/assets/${held}`
+  })
+  return { body: rewritten, unresolved }
+}
+
+/**
+ * The body a restore pushes: every `{ "$asset": "<old>" }`, at any depth, pointed at the
+ * id the target holds, and every asset URL in every string it carries rewritten the same
+ * way. A `md` or `text` document is a string body and that is what the URLs are there
+ * for, but a string inside a JSON body names the same file by the same route, so both
+ * are walked.
+ */
+export function rewriteBody(
+  body: unknown,
+  map: Map<string, string>,
+  slugs: AssetSlugs,
+): { body: unknown; unresolved: number } {
+  let unresolved = 0
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      const rewritten = rewriteAssetUrls(value, map, slugs)
+      unresolved += rewritten.unresolved
+      return rewritten.body
+    }
+    if (Array.isArray(value)) return value.map(walk)
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([key, inner]) =>
+          key === '$asset' && typeof inner === 'string'
+            ? [key, map.get(inner) ?? inner]
+            : [key, walk(inner)],
+        ),
+      )
+    }
+    return value
   }
-  return body
+  return { body: walk(body), unresolved }
 }
 
 /** `id → 'media/photos'` for a flat list of folders carrying their parents. */
@@ -231,8 +306,8 @@ const batches = <T>(items: T[], size: number): T[][] => {
 
 /**
  * The lossy restore of spec §8.3: the newest body of each archived document, with its
- * asset pointers rewritten, pushed as a draft over whatever the target holds. Version
- * history, asset ids, folders' ids and timestamps are not recreated.
+ * asset pointers and asset URLs rewritten, pushed as a draft over whatever the target
+ * holds. Version history, asset ids, folders' ids and timestamps are not recreated.
  *
  * `_io` is the world the interface hands every step of a restore; nothing here reaches
  * the network outside the typed client, so it is not read.
@@ -254,6 +329,7 @@ export async function restoreAsDrafts(
     updated: 0,
     unchanged: 0,
     published: 0,
+    unresolved: 0,
   }
 
   // 1. The folders the uploads go into, by name path.
@@ -298,6 +374,18 @@ export async function restoreAsDrafts(
 
   // 3. The documents. `_schemas/` first, in a batch of its own, so the bodies bound to
   // a component are measured against the component this same restore just wrote.
+  //
+  // A body's text names a file by URL — `/d/v1/<slug>/assets/<id>` — and both halves of
+  // that move in a restore: the id, because the file was uploaded again, and the slug,
+  // because the target is another project. The archive's own slug comes from the
+  // `project.json` it wrote; an archive without one names no project to rewrite *from*,
+  // and `rewriteBody` then leaves each URL's slug where it is. The target's own slug is
+  // asked of the API rather than assumed from `project`, which may be an id.
+  const from = (await reader.json<ProjectView>('project.json').catch(() => null))?.slug ?? null
+  const into =
+    (await api.GET('/api/v1/projects/{project}', { params: { path: { project } } })).data?.slug ??
+    project
+  const slugs: AssetSlugs = { from, into }
   const entries: BulkDocument[] = []
   const manifest = await reader.manifest()
   for (const document of planned.documents) {
@@ -305,6 +393,7 @@ export async function restoreAsDrafts(
       documentPath(document.env, document.key, document.locale),
     )
     const view = archivedDocument.document
+    const rewritten = rewriteBody(archivedDocument.versions[0].body, assetIds, slugs)
     entries.push({
       key: view.key,
       locale: view.locale,
@@ -315,8 +404,9 @@ export async function restoreAsDrafts(
       searchable: view.searchable,
       schema: view.schema,
       message: `Restored from backup ${manifest.createdAt}`,
-      content: rewriteAssetPointers(archivedDocument.versions[0].body, assetIds),
+      content: rewritten.body,
     })
+    counts.unresolved += rewritten.unresolved
   }
   const components = entries.filter((entry) => entry.key.startsWith('_schemas/'))
   const rest = entries.filter((entry) => !entry.key.startsWith('_schemas/'))

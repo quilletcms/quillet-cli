@@ -134,10 +134,16 @@ async function asDrafts(
     publish: options.publish === true,
     progress: (line) => ctx.out.progress(line),
   })
+  // A body naming a file the archive did not carry is said out loud: the restore wrote
+  // that URL through as it was, and it points at the project the backup came from.
+  const unresolved =
+    counts.unresolved > 0
+      ? ` ${plural(counts.unresolved, 'asset reference')} could not be rewritten.`
+      : ''
   ctx.out.done(
     `Restored into ${project}/${env}: ${counts.created} created, ${counts.updated} updated, ` +
       `${counts.unchanged} unchanged, ${plural(counts.uploaded, 'asset')} uploaded, ` +
-      `${counts.reused} reused, ${counts.published} published.`,
+      `${counts.reused} reused, ${counts.published} published.${unresolved}`,
     counts,
   )
 }

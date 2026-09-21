@@ -1,9 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createApi } from '../../src/api/client.js'
-import { openReader, openWriter, type ArchiveReader } from '../../src/backup/archive.js'
+import {
+  documentPath,
+  openReader,
+  openWriter,
+  type ArchiveReader,
+} from '../../src/backup/archive.js'
 import { exportProject } from '../../src/backup/export.js'
 import type { components } from '../../src/api/schema.js'
 import { fakeApi, type Answer } from '../helpers/fake-api.js'
@@ -242,6 +248,12 @@ export function targetFake(options: { me?: unknown } = {}) {
   let folders = 0
   return fakeApi({
     'GET /api/v1/auth/me': (): Answer => [200, options.me ?? PERSON_ME],
+    // The slug a restore rewrites the bodies' asset URLs to; `target` is its id here as
+    // well as its slug, so a restore that asked for neither would look the same.
+    'GET /api/v1/projects/target': (): Answer => [
+      200,
+      { ...PROJECT, id: 'p2', slug: 'target', name: 'Target' },
+    ],
     'GET /api/v1/projects/target/assets': () => [
       200,
       {
@@ -487,4 +499,101 @@ export function importFake(options: ImportFakeOptions = {}) {
     },
   })
   return { ...fake, store }
+}
+
+/** The id of a file no archive here carries: a body naming it cannot be rewritten. */
+export const GONE = 'zzzzzzzzzzzzzzzzzzzzzzzzzz'
+
+/** The Markdown key the hand-written archive below holds, in the one locale it has. */
+export const GUIDE = 'docs/guide'
+
+/**
+ * A Markdown body naming files the way one does: the relative form the CMS writes now,
+ * the absolute one it used to, another project's URL, and a file this archive does not
+ * carry. The last two are what a restore has to leave alone.
+ */
+export const MARKDOWN =
+  '# Guide\n\n' +
+  `![one](/d/v1/acme/assets/${AS1})\n` +
+  `![two](https://cms.test/d/v1/acme/assets/${AS2}?w=320&fit=cover)\n` +
+  `![elsewhere](/d/v1/other/assets/${AS1})\n` +
+  `![gone](/d/v1/acme/assets/${GONE})\n`
+
+/**
+ * An archive written by hand rather than by `exportProject`: one `md` document whose body
+ * is a string, the two files of `ASSETS`, and — unless `slug` is `null` — the `project.json`
+ * that records which project the body's URLs name. `null` is the archive of a CLI that
+ * wrote none, which a restore still has to read.
+ */
+export function writeMarkdownArchive(
+  options: { slug?: string | null; body?: string } = {},
+): string {
+  const root = join(tmpdir(), `quillet-md-${randomUUID()}`, 'backup')
+  const write = (path: string, content: string | Uint8Array) => {
+    const file = join(root, ...path.split('/'))
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, content)
+  }
+  const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
+
+  write(
+    'manifest.json',
+    json({
+      format: 1,
+      cli: '0.1.0',
+      apiUrl: 'https://cms.test',
+      project: 'acme',
+      createdAt: '2026-09-18T12:00:00.000Z',
+      counts: { environments: 1, documents: 1, versions: 1, assets: 2, bytes: 29 },
+      skipped: [],
+    }),
+  )
+  if (options.slug !== null)
+    write('project.json', json({ ...PROJECT, slug: options.slug ?? 'acme' }))
+  write('environments.json', json([ENVIRONMENTS[0]]))
+  write('folders.json', json(FOLDERS))
+  // The index the exporter writes: every field but `url`, which is signed and expiring.
+  write(
+    'assets/index.json',
+    json(
+      ASSETS.map((asset) => {
+        const rest = { ...asset }
+        delete (rest as { url?: string }).url
+        return rest
+      }),
+    ),
+  )
+  for (const asset of ASSETS) write(`assets/${asset.id}`, ASSET_BYTES[asset.id])
+  write(
+    documentPath('main', GUIDE, 'en-US'),
+    json({
+      document: {
+        ...documentView(GUIDE, 'en-US'),
+        type: 'md',
+        schema: null,
+        effectiveSchema: null,
+      },
+      published: null,
+      versions: [
+        {
+          number: 1,
+          contentHash: 'hash-1',
+          message: 'v1',
+          createdBy: 'u1',
+          createdAt: AT,
+          publishedAt: null,
+          unpublishedAt: null,
+          body: options.body ?? MARKDOWN,
+        },
+      ],
+    }),
+  )
+  return root
+}
+
+/** That archive, opened the way a restore opens one. */
+export async function markdownArchive(
+  options: { slug?: string | null; body?: string } = {},
+): Promise<ArchiveReader> {
+  return openReader(writeMarkdownArchive(options))
 }

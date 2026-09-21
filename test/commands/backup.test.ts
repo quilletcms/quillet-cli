@@ -6,7 +6,7 @@ import { openReader } from '../../src/backup/archive.js'
 import { backup } from '../../src/commands/backup.js'
 import { run } from '../../src/main.js'
 import { fakeIo, stderrOf, stdoutOf } from '../helpers/fake-io.js'
-import { backupFake, keyMe, targetFake } from '../backup/fixtures.js'
+import { AS1, backupFake, keyMe, targetFake, writeMarkdownArchive } from '../backup/fixtures.js'
 
 const source = {
   QUILLET_API_URL: 'https://cms.test',
@@ -114,7 +114,8 @@ describe('quillet restore --as-drafts', () => {
     ).toBe(0)
     expect(stdoutOf(io)).toBe(
       '1 assets to upload, 1 to reuse; 6 documents to create or update; publish 2\n' +
-        'Version history, asset ids and timestamps are not restored by this command.\n',
+        'Version history and timestamps are not restored by this command, and every file ' +
+        "is given a new asset id; the asset URLs in Markdown bodies are rewritten to those ids and to this project's slug.\n",
     )
     expect(fake.calls.every((c) => c.method === 'GET')).toBe(true)
     expect(io.prompts).toEqual([])
@@ -152,7 +153,20 @@ describe('quillet restore --as-drafts', () => {
       updated: 2,
       unchanged: 0,
       published: 0,
+      unresolved: 0,
     })
+  })
+
+  it('says how many asset URLs it could not rewrite, and only when there are any', async () => {
+    const plain = fakeIo({ env: into, fetch: targetFake().fetch })
+    const held = writeMarkdownArchive({ body: `![one](/d/v1/acme/assets/${AS1})` })
+    expect(await run(['restore', held, '--as-drafts', '--yes'], plain, [backup])).toBe(0)
+    expect(stdoutOf(plain)).not.toContain('could not be rewritten')
+
+    const io = fakeIo({ env: into, fetch: targetFake().fetch })
+    const missing = writeMarkdownArchive()
+    expect(await run(['restore', missing, '--as-drafts', '--yes'], io, [backup])).toBe(0)
+    expect(stdoutOf(io)).toContain('1 asset reference could not be rewritten.')
   })
 
   it('--json --dry-run prints the plan', async () => {

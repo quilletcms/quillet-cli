@@ -232,9 +232,8 @@ describe.skipIf(!enabled)('the CLI against a real CMS', () => {
       '--dry-run',
     ])
     expect(code, err).toBe(0)
-    expect(out).toContain(
-      'Version history, asset ids and timestamps are not restored by this command.',
-    )
+    expect(out).toContain('Version history and timestamps are not restored by this command')
+    expect(out).toContain('the asset URLs in Markdown bodies are rewritten')
   })
 
   it('restores whole into the other environment, history, hashes and asset ids intact', async (ctx) => {
