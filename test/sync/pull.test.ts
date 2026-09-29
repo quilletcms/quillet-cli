@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -470,6 +471,48 @@ describe('pull', () => {
     expect(out.problems).toHaveLength(1)
     expect(out.problems[0]).toMatch(/symbolic link/)
     expect(out.lock[lockKey('docs/intro', 'en-US')]).toBeUndefined()
+  })
+
+  it('reports a document whose key or locale would climb out of the content dir, and writes nothing there', async () => {
+    // Resolved: on macOS the temp dir sits under the `/var` link, which the symlink guard
+    // would refuse by accident, hiding an escape that Linux would write.
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'quillet-pull-escape-'))
+    const dir = join(root, 'content')
+    mkdirSync(dir)
+    const escaped = { key: 'docs/intro', locale: 'en-US/../../../pwned', type: 'json' as const }
+    const fake = fakeApi({
+      [`GET ${BASE}/documents`]: (): Answer => [
+        200,
+        { items: [view({ ...escaped, content: {}, version: 1 }, false)], nextCursor: null },
+      ],
+      [`GET ${BASE}/documents/*`]: ({ path }): Answer =>
+        path.endsWith('/intro')
+          ? [200, view({ ...escaped, content: { owned: true }, version: 1 }, true)]
+          : [404, { error: 'not_found', message: 'none' }],
+    })
+    const api = createApi({
+      apiUrl: 'https://cms.test',
+      credential: { keyId: 'qk_test', secret: 'qs_test_secret' },
+      fetch: fake.fetch,
+      version: '0.1.0',
+    })
+    const out = await pull(
+      api,
+      'acme',
+      'main',
+      dir,
+      [{ prefix: 'docs/' }],
+      ['en-US'],
+      {},
+      {
+        force: false,
+      },
+    )
+    expect(out.written).toEqual([])
+    expect(out.problems).toHaveLength(1)
+    expect(existsSync(join(root, 'pwned.json'))).toBe(false)
+    expect(existsSync(join(dirname(root), 'pwned.json'))).toBe(false)
+    expect(out.lock).toEqual({})
   })
 
   it('under --force overwrites local work and removes what the server dropped', async () => {

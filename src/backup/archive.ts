@@ -169,7 +169,9 @@ async function discard(dir: string): Promise<void> {
 export const scratchDirectories = (): string[] => [...scratchDirs]
 
 async function writeInto(root: string, path: string, content: string | Uint8Array): Promise<void> {
-  const file = join(root, ...path.split('/'))
+  // The environment, key and locale in a path are the server's answers: the same
+  // refusal a restore applies to what it reads, so a backup never writes outside itself.
+  const file = join(root, ...safePath(path, 'the backup'))
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, content)
 }

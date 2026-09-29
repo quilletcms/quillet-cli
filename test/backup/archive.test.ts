@@ -1,4 +1,12 @@
-import { existsSync, linkSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -199,5 +207,19 @@ describe('archive', () => {
     await expect(openReader(file)).rejects.toThrow(CliError)
     await expect(openReader(file)).rejects.toThrow(/neither/)
     await expect(openReader(join(temp(), 'gone.tgz'))).rejects.toThrow(CliError)
+  })
+})
+
+describe('the writer', () => {
+  it('refuses a path that climbs out of the archive, whatever the server named', async () => {
+    const out = join(temp(), 'backup')
+    const writer = openWriter(out, 'dir')
+    // An environment, key or locale the server answered with becomes part of the path.
+    await expect(
+      writer.file(documentPath('main', 'docs/intro', 'en-US/../../../../pwned'), '{}'),
+    ).rejects.toThrow(CliError)
+    await expect(writer.file(documentPath('..', 'x', 'en-US'), '{}')).rejects.toThrow(CliError)
+    expect(existsSync(join(dirname(out), 'pwned.json'))).toBe(false)
+    for (const dir of scratchDirectories()) rmSync(dir, { recursive: true, force: true })
   })
 })

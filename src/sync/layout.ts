@@ -59,16 +59,33 @@ const MAX_KEY_DEPTH = 16
  */
 const LOCALE = /^[a-z]{2,3}-(?:[A-Z]{2}|\d{3})$/
 
+/**
+ * The key's segments, once the key and the locale are both ones the CMS could hold.
+ *
+ * Keys and locales come back from the server, and every path in the working copy is
+ * built from them here: a `docs/..` key or an `en-US/../../x` locale would otherwise
+ * name a file outside `contentDir` for a pull to write, or for a push to read and send.
+ */
+function segmentsOf(key: string, locale: string): string[] {
+  const segments = key.split('/')
+  if (!validKey(segments) || !LOCALE.test(locale)) {
+    throw new CliError(
+      `${JSON.stringify(key)} (${JSON.stringify(locale)}) is not a document key and locale the CMS can hold; nothing is written or read for it`,
+    )
+  }
+  return segments
+}
+
 /** `<contentDir>/<key>.<locale>.<ext>`; a folder's `_index` is a document like any other. */
 export function pathFor(contentDir: string, key: string, locale: string, type: DocType): string {
-  const segments = key.split('/')
+  const segments = segmentsOf(key, locale)
   const name = segments.pop() as string
   return join(contentDir, ...segments, `${name}.${locale}.${EXT[type]}`)
 }
 
 /** `<contentDir>/<key>.<locale>.meta.json`, beside the document it describes. */
 export function metaPathFor(contentDir: string, key: string, locale: string): string {
-  const segments = key.split('/')
+  const segments = segmentsOf(key, locale)
   const name = segments.pop() as string
   return join(contentDir, ...segments, `${name}.${locale}.meta.json`)
 }

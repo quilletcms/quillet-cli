@@ -14,6 +14,7 @@ import {
   canonical,
   contentHash,
   inScope,
+  localFile,
   metaPathFor,
   metaState,
   normaliseMeta,
@@ -73,6 +74,17 @@ describe('paths', () => {
     })
     // Outside the content directory entirely.
     expect(parsePath('content', join('elsewhere', 'docs', 'intro.en-US.md'))).toBeNull()
+  })
+
+  it('refuses to name a file for a key or locale the CMS grammar refuses', () => {
+    // A key and a locale come back from the server, and a path is built from them: one
+    // that climbs out of the content directory must never become a file name.
+    expect(() => pathFor('content', 'docs/../../pwned', 'en-US', 'json')).toThrow(CliError)
+    expect(() => pathFor('content', '../pwned', 'en-US', 'md')).toThrow(CliError)
+    expect(() => pathFor('content', 'docs/intro', 'en-US/../../../pwned', 'md')).toThrow(CliError)
+    expect(() => metaPathFor('content', 'docs/..', 'en-US')).toThrow(CliError)
+    expect(() => metaPathFor('content', 'docs/intro', '../x')).toThrow(CliError)
+    expect(() => localFile('content', 'docs/intro', 'en-US/../../x')).toThrow(CliError)
   })
 })
 
