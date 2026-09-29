@@ -14,7 +14,7 @@
 
 - Work in `/Users/iegorkozakov/projects/Quillet/quillet-cli-review-fixes` on branch `feat/review-follow-up` (branched from the merged `main`, dependencies installed). Never `cd` elsewhere.
 - Iterate with `npx vitest run test/commands/publish.test.ts`; before the final commit run `npm test`, `npm run typecheck`, `npm run lint` (`npm run format` if prettier complains).
-- One commit per task, repo style, ending with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`. Never `git stash`. Never touch `main`.
+- One commit per task, repo style. Never `git stash`. Never touch `main`.
 - Do not touch `openapi.json` or `src/api/schema.ts`.
 
 ---
@@ -122,9 +122,7 @@ The per-key preflight validates against the published schema, so a
 schema published with its documents, or a changed schema with bodies
 valid under it, was refused before the POST that would have accepted
 it. Such a blocker is now a warning when the batch holds more than one
-document; the publish decides, as it always did on the server.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+document; the publish decides, as it always did on the server."
 ```
 
 ---

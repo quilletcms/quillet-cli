@@ -14,7 +14,7 @@
 
 - Work in `/Users/iegorkozakov/projects/Quillet/quillet-cli-review-fixes` on branch `feat/review-fixes`. Never `cd` to the main checkout.
 - Run one test file while iterating: `npx vitest run test/<path>.test.ts`. Run `npm test`, `npm run typecheck` and `npm run lint` before the final commit. `npm run format` fixes prettier complaints.
-- One commit per task, message in the repo's style (`fix(pull): …`, imperative, lower case after the scope). End every commit message with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+- One commit per task, message in the repo's style (`fix(pull): …`, imperative, lower case after the scope).
 - Never `git stash`. Never touch `main`.
 - Comments explain a decision, not what the code does; match the voice of the surrounding comments.
 - Task 6 depends on a file the CMS lane produces. Do it last, and follow its first step exactly.
@@ -111,9 +111,7 @@ git commit -m "fix(publish): a blocker inside the same batch is not a blocker
 
 The CMS validates a publish against the whole batch, so a page and the
 component it inlines may go live together. The CLI asked per key and
-refused the pair the server would have accepted.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+refused the pair the server would have accepted."
 ```
 
 ---
@@ -233,9 +231,7 @@ git commit -m "fix(pull): a sidecar edited locally is kept like an edited body
 pull compared body hashes only, so a title, tag or schema changed in the
 .meta.json while the body stayed put was replaced by the server's copy
 without --force. It is now measured against the lock exactly as the body
-is, and reported as a local change or a conflict.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+is, and reported as a local change or a conflict."
 ```
 
 ---
@@ -362,9 +358,7 @@ git commit -m "fix(sync): refuse to write a document or sidecar through a symbol
 
 The scan skips links and writeFileSync follows them, so a link planted
 in a working tree was invisible local content that a pull overwrote at
-the far end. Every component below the content dir is checked first.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+the far end. Every component below the content dir is checked first."
 ```
 
 ---
@@ -514,9 +508,7 @@ git commit -m "fix(backup): a directory backup replaces the old one instead of l
 The directory writer wrote files where they landed, so a backup over an
 older one kept every file the new one no longer had and a restore could
 bring back a deleted document. It is now built beside the target and
-renamed into place once complete.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+renamed into place once complete."
 ```
 
 ---
@@ -615,9 +607,7 @@ git commit -m "fix(restore): read a directory archive only through paths that st
 The reader checked paths lexically and then followed links, so an
 untrusted backup directory could name assets/<id> as a link to a local
 file and have a restore upload it. Every read now resolves both sides
-and refuses what lands outside the archive; the listing skips links.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+and refuses what lands outside the archive; the listing skips links."
 ```
 
 ---
@@ -755,9 +745,7 @@ git commit -m "fix(backup): archive a folder that holds only its _index
 The listing hides folder settings and the backup inferred folders from
 the keys it saw, so a folder with an _index and no other document was
 silently left out. The listing is now asked to include them; the by-key
-fallback stays for a CMS without the flag.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+fallback stays for a CMS without the flag."
 ```
 
 ---

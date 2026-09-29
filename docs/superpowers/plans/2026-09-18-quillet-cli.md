@@ -19,7 +19,7 @@
 - Exit codes exactly as spec §5.3: 0 done, 1 API or other failure, 2 usage, 3 decision needed, 4 credential.
 - Destructive commands confirm on a TTY and refuse without `--yes` off a TTY (spec §5.4).
 - Prettier `semi: false, singleQuote: true, printWidth: 100, trailingComma: 'all'`. Tests under `test/` mirroring `src/`, `*.test.ts`; unit and command tests never hit the network (`io.fetch` is injected); the integration suite is gated by `QUILLET_SMOKE_*`.
-- Commit messages: `type(scope): sentence`, lower case, no period, Co-Authored-By trailer after a blank line.
+- Commit messages: `type(scope): sentence`, lower case, no period.
 - Branches: `feat/cli` is the base. Lanes `feat/cli-verbs-a`, `feat/cli-verbs-b`, `feat/cli-sync`, `feat/cli-backup` branch from `feat/cli` after Task 2 is merged, each in its own worktree. Lanes never edit `src/main.ts`, `src/commands/index.ts`, `package.json` or `README.md`; Task 7 owns those. A lane's tests pass its own groups to `run(argv, io, groups)`.
 
 ## Execution shape

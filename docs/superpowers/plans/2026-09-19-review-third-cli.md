@@ -15,7 +15,7 @@
 - Work in `/Users/iegorkozakov/projects/Quillet/quillet-cli-review-third` on branch `feat/review-third` (from the merged `main`). Never `cd` elsewhere.
 - Wait for the dependency install before any npm command: `until grep -q '^cli exit' /tmp/claude-501/cli3-install.log; do sleep 10; done; tail -1 /tmp/claude-501/cli3-install.log` must print `cli exit 0`.
 - Iterate with `npx vitest run test/commands/publish.test.ts`; finish with `npm test`, `npm run typecheck`, `npm run lint`.
-- One commit per task, repo style, ending with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`. Never `git stash`. Never touch `main`. Do not touch `openapi.json` or `src/api/schema.ts`.
+- One commit per task, repo style. Never `git stash`. Never touch `main`. Do not touch `openapi.json` or `src/api/schema.ts`.
 
 ---
 
@@ -126,9 +126,7 @@ A named out-of-batch blocker can be undone by a schema or folder setting
 in the same batch, which the per-key preflight measures against the old
 published rules; no inference from single-document blockers can see
 that. A batch now sends and lets the CMS validate it as one release; a
-single document is still refused before the POST.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+single document is still refused before the POST."
 ```
 
 ---
