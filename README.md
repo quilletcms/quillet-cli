@@ -38,10 +38,15 @@ cli key qk_7f3 "deploy" on project acme, env main, scopes content:read, content:
 The pair is verified against `auth/me` before anything is stored. The store is
 `~/.quillet/credentials` (`QUILLET_HOME` moves the directory), written `0600` and refused if it is
 group- or world-readable. The secret never appears in output, in an error message or in a URL.
+An `http://` API URL works, for a CMS on a network of your own, but anywhere but `localhost` it
+prints a warning: every request carries the key, and over plain http it crosses the network
+unencrypted.
 
 In CI, set `QUILLET_MANAGEMENT_KEY` to `<keyId>:<secret>` instead of logging in; `--key` does the
 same for one run. Resolution is `--key`, then `QUILLET_MANAGEMENT_KEY`, then the store entry for
-the API URL in force. With none of them, the command exits 4 and says which to set.
+the API URL in force. With none of them, the command exits 4 and says which to set. Prefer the
+variable to `--key` outside a throwaway shell: an argument is visible to `ps` and kept in shell
+history.
 
 Which token you need depends on the command: `envs create` and `envs delete` are owner routes, and
 an API key is refused them by design with `This needs the owner role, which an API key never has.`
@@ -169,6 +174,11 @@ A backup walks every environment (or the ones `--envs` names), every locale, eve
 including folder settings and components, every version with its body, and every file's bytes,
 verified against the sha256 the API answered. The format is a frozen version 1 archive, and two
 backups of an unchanged project are byte-identical apart from `createdAt`.
+
+A backup holds drafts and private files, so it is written for its owner alone (`0600` for a `.tgz`,
+`0700` for a directory). It is built beside its target as `<target>.<hex>.partial` and renamed
+over it only once complete, so a failed or interrupted run keeps the backup that was there; a
+Ctrl-C also removes the plain copy staged under the temporary directory.
 
 A folder that holds nothing but its `_index` is archived too, against a CMS from 2026-09-19 or
 later: the backup asks the listing to include folder settings, which the dashboard's own listing
