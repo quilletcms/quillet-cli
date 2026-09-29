@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -339,5 +339,45 @@ describe('assets download', () => {
     expect(await run(['assets', 'download', 'a1'], bad, [assets])).toBe(1)
     expect(stderrOf(bad)).toContain('different checksum')
     expect(existsSync(join(other, 'hero.png'))).toBe(false)
+  })
+
+  it('keeps the file it would have replaced when the new bytes do not check out', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quillet-dl-'))
+    writeFileSync(join(cwd, 'hero.png'), 'mine')
+    const wrong = fakeApi(routes({ sha256: 'f'.repeat(64) }))
+    const io = fakeIo({ env, fetch: wrong.fetch, cwd })
+    expect(await run(['assets', 'download', 'a1', '--yes'], io, [assets])).toBe(1)
+    expect(readFileSync(join(cwd, 'hero.png'), 'utf8')).toBe('mine')
+    expect(readdirSync(cwd)).toEqual(['hero.png'])
+  })
+
+  it('leaves neither a partial file nor a truncated one when the connection drops', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quillet-dl-'))
+    writeFileSync(join(cwd, 'hero.png'), 'mine')
+    const { fetch: api } = fakeApi(routes())
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input instanceof Request ? input.url : input).endsWith('/files/hero.png')) {
+        return api(input, init)
+      }
+      const dropped = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(BYTES.slice(0, 10))
+          controller.error(new Error('socket hang up'))
+        },
+      })
+      return new Response(dropped, { status: 200 })
+    }) as typeof globalThis.fetch
+    const io = fakeIo({ env, fetch, cwd })
+    expect(await run(['assets', 'download', 'a1', '--yes'], io, [assets])).not.toBe(0)
+    expect(readFileSync(join(cwd, 'hero.png'), 'utf8')).toBe('mine')
+    expect(readdirSync(cwd)).toEqual(['hero.png'])
+  })
+
+  it('asks for --out when the stored name has no file name to offer', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quillet-dl-'))
+    const { fetch } = fakeApi(routes({ name: '..' }))
+    const io = fakeIo({ env, fetch, cwd })
+    expect(await run(['assets', 'download', 'a1', '--yes'], io, [assets])).toBe(2)
+    expect(stderrOf(io)).toContain('--out')
   })
 })

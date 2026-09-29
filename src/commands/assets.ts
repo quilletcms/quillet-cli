@@ -1,5 +1,13 @@
-import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync, rmSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -238,7 +246,13 @@ export const assets: CommandGroup = {
         const asset = await readAsset(ctx, id)
         // The stored name is the uploader's and may hold separators: only its last
         // segment names the default file, so a download never writes outside the cwd.
-        const path = resolve(ctx.io.cwd, options.out ?? basename(asset.name))
+        const name = basename(asset.name)
+        if (!options.out && (name === '' || name === '.' || name === '..')) {
+          throw new UsageError(
+            `${JSON.stringify(asset.name)} is not a file name to save as. Pass --out <path>.`,
+          )
+        }
+        const path = resolve(ctx.io.cwd, options.out ?? name)
         if (existsSync(path) && !ctx.flags.yes) {
           throw new DecisionError(`${path} is already there. Pass --yes to overwrite it.`)
         }
@@ -247,22 +261,32 @@ export const assets: CommandGroup = {
         if (!response.ok || !response.body) throw await errorFromResponse(response)
         const digest = createHash('sha256')
         mkdirSync(dirname(path), { recursive: true })
-        await pipeline(
-          Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
-          async function* (chunks: AsyncIterable<Uint8Array>) {
-            for await (const chunk of chunks) {
-              digest.update(chunk)
-              yield chunk
-            }
-          },
-          createWriteStream(path),
-        )
-        const sha256 = digest.digest('hex')
-        if (sha256 !== asset.sha256) {
-          rmSync(path, { force: true })
-          throw new CliError(
-            `${asset.name} arrived with a different checksum than ${asset.id} names, so it was not kept.`,
+        // The bytes land beside the target and are renamed over it only once they check
+        // out: a dropped connection or a wrong checksum leaves the file that was there,
+        // and nothing half-written under either name.
+        const partial = `${path}.${randomBytes(4).toString('hex')}.partial`
+        let sha256: string
+        try {
+          await pipeline(
+            Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+            async function* (chunks: AsyncIterable<Uint8Array>) {
+              for await (const chunk of chunks) {
+                digest.update(chunk)
+                yield chunk
+              }
+            },
+            createWriteStream(partial),
           )
+          sha256 = digest.digest('hex')
+          if (sha256 !== asset.sha256) {
+            throw new CliError(
+              `${asset.name} arrived with a different checksum than ${asset.id} names, so it was not kept.`,
+            )
+          }
+          renameSync(partial, path)
+        } catch (cause) {
+          rmSync(partial, { force: true })
+          throw cause
         }
         ctx.out.done(`Downloaded ${asset.name} (${formatSize(asset.size)}) to ${path}.`, {
           id: asset.id,
