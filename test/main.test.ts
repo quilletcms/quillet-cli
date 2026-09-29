@@ -56,6 +56,25 @@ describe('run', () => {
     expect(await run(['--version'], shipped)).toBe(0)
     expect(stdoutOf(shipped)).toBe('0.1.0\n')
   })
+  it('warns once when the credential would cross the network unencrypted', async () => {
+    const { fetch } = fakeApi({ 'GET /api/v1/auth/me': () => [200, { name: 'Ann' }] })
+    const plain = fakeIo({ env: { ...env, QUILLET_API_URL: 'http://cms.example.net' }, fetch })
+    expect(await run(['ping'], plain, [ping])).toBe(0)
+    expect(stderrOf(plain)).toMatch(/^http:\/\/cms\.example\.net is plain http/)
+    expect(stderrOf(plain).split('\n').filter(Boolean)).toHaveLength(1)
+    // This machine's own CMS is not across a network, and https is what is expected.
+    for (const url of [
+      'http://localhost:3000',
+      'http://127.0.0.1:8080',
+      'http://[::1]:3000',
+      'https://cms.example.net',
+    ]) {
+      const quiet = fakeIo({ env: { ...env, QUILLET_API_URL: url }, fetch })
+      expect(await run(['ping'], quiet, [ping])).toBe(0)
+      expect(stderrOf(quiet), url).toBe('')
+    }
+  })
+
   it('maps errors to exit codes and stderr', async () => {
     const io = fakeIo({ env })
     expect(await run(['boom'], io, [ping])).toBe(4)

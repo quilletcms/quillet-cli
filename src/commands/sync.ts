@@ -260,8 +260,8 @@ async function runDiff(ctx: Context): Promise<void> {
     for (const [verdict, label] of GROUPS) {
       const lines = found.entries.filter((e) => e.status === verdict)
       if (!lines.length) continue
-      ctx.out.raw(`${label}:\n`)
-      for (const entry of lines) ctx.out.raw(`  ${entry.key} (${entry.locale})\n`)
+      ctx.out.text(`${label}:\n`)
+      for (const entry of lines) ctx.out.text(`  ${entry.key} (${entry.locale})\n`)
     }
   }
   warnIgnored(ctx, root, found.ignored)
@@ -291,16 +291,16 @@ function printPlan(ctx: Context, planned: PushPlan, found: DiffReport): void {
   for (const upsert of planned.upserts) {
     const was = status.get(idOf(upsert))
     const verb = was === 'new-local' ? '+ create' : '~ update'
-    ctx.out.raw(`${verb} ${upsert.key} (${upsert.locale})\n`)
+    ctx.out.text(`${verb} ${upsert.key} (${upsert.locale})\n`)
   }
   for (const deletion of planned.deletions) {
-    ctx.out.raw(`- delete ${deletion.key} (${deletion.locale})\n`)
+    ctx.out.text(`- delete ${deletion.key} (${deletion.locale})\n`)
   }
   for (const entry of planned.conflicts) {
-    ctx.out.raw(`! conflict ${entry.key} (${entry.locale})\n`)
+    ctx.out.text(`! conflict ${entry.key} (${entry.locale})\n`)
   }
   for (const entry of planned.skipped) {
-    ctx.out.raw(`. skipped ${entry.key} (${entry.locale})\n`)
+    ctx.out.text(`. skipped ${entry.key} (${entry.locale})\n`)
   }
 }
 
@@ -361,7 +361,7 @@ async function push(
   }
 
   if (ctx.flags.json) return ctx.out.json({ results: outcome.results, published })
-  for (const r of outcome.results) ctx.out.raw(`${r.status} ${r.key} (${r.locale})\n`)
+  for (const r of outcome.results) ctx.out.text(`${r.status} ${r.key} (${r.locale})\n`)
   ctx.out.done(
     `Pushed ${one(outcome.results.length, 'document')}${published.length ? `, published ${published.length}` : ''}.`,
   )
@@ -392,14 +392,14 @@ async function pull(ctx: Context, options: { force?: boolean }, prelude?: string
     })
   }
   for (const problem of out.problems) ctx.out.warn(problem)
-  for (const path of out.written) ctx.out.raw(`wrote ${relative(root, path)}\n`)
+  for (const path of out.written) ctx.out.text(`wrote ${relative(root, path)}\n`)
   for (const entry of out.kept) {
-    ctx.out.raw(`kept ${entry.key} (${entry.locale}) — ${entry.status}\n`)
+    ctx.out.text(`kept ${entry.key} (${entry.locale}) — ${entry.status}\n`)
   }
   // The verdict is about the body: a sidecar kept alongside it needs saying too, in
   // the same words `diff` and `push` use for it.
   warnMeta(ctx, metaNotes(out.kept))
-  for (const path of out.removed) ctx.out.raw(`removed ${relative(root, path)}\n`)
+  for (const path of out.removed) ctx.out.text(`removed ${relative(root, path)}\n`)
   ctx.out.done(
     `${prelude ? `${prelude} ` : ''}Wrote ${out.written.length}, kept ${out.kept.length}, removed ${out.removed.length}.`,
   )

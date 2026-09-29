@@ -1,4 +1,5 @@
-import { gzipSync } from 'node:zlib'
+import { once } from 'node:events'
+import { createGzip } from 'node:zlib'
 import { must, type Api } from '../api/client.js'
 import { CliError } from '../api/errors.js'
 import type { components, paths } from '../api/schema.js'
@@ -38,16 +39,26 @@ export interface StagedArchive {
   environments: StagedEnvironment[]
 }
 
-/** Every archived document of one environment, in the archive's own order. */
-async function documentsOf(reader: ArchiveReader, env: string): Promise<ArchivedDocument[]> {
-  const paths = await reader.list(`envs/${env}/documents/`)
-  return Promise.all(paths.map((path) => reader.json<ArchivedDocument>(path)))
+/**
+ * Every archived document of one environment, in the archive's own order, as the JSON
+ * text the stage body carries. One file at a time: an archive may hold tens of
+ * thousands, and reading them together ran out of file descriptors (EMFILE).
+ */
+async function* documentsOf(reader: ArchiveReader, env: string): AsyncGenerator<string> {
+  for (const path of await reader.list(`envs/${env}/documents/`)) {
+    yield JSON.stringify(await reader.json<ArchivedDocument>(path))
+  }
 }
 
 /**
- * The archive as the stage route reads it: the manifest, the environment keys,
- * the folders, the asset index and every environment's records — everything but
- * the asset bytes, which go up one at a time afterwards.
+ * The archive as the stage route reads it, gzipped: the manifest, the environment
+ * keys, the folders, the asset index and every environment's records — everything
+ * but the asset bytes, which go up one at a time afterwards.
+ *
+ * Written into the gzip stream as it is read, so what is held is the compressed body
+ * and one document, not every version of every document as objects, then as one
+ * string, then as a copy of that string — which ran past V8's longest string on a
+ * large archive before the server's own limit was ever reached.
  *
  * With a target environment the archive is narrowed to one: the directory whose
  * key matches the target, or the archive's default, filed under the *target's*
@@ -57,7 +68,7 @@ async function documentsOf(reader: ArchiveReader, env: string): Promise<Archived
 export async function stageBody(
   reader: ArchiveReader,
   env?: string,
-): Promise<{ body: StageBody; environments: StagedEnvironment[] }> {
+): Promise<{ body: Buffer; environments: StagedEnvironment[] }> {
   const manifest = await reader.manifest()
   const environments = await reader
     .json<EnvironmentView[]>('environments.json')
@@ -71,23 +82,35 @@ export async function stageBody(
   }
   if (wanted.length === 0) throw new CliError('The archive holds no environment to restore.')
 
-  const documents: StageBody['documents'] = {}
+  const head: Omit<StageBody, 'documents'> = {
+    manifest: manifest as unknown as StageBody['manifest'],
+    environments: environments.map((e) => ({ key: e.key })),
+    folders: folders.map(({ id, name, parentId }) => ({ id, name, parentId })),
+    assets: assets as unknown as StageBody['assets'],
+  }
+  const gzip = createGzip()
+  const chunks: Buffer[] = []
+  gzip.on('data', (chunk: Buffer) => chunks.push(chunk))
+  const ended = once(gzip, 'end')
+  const write = async (text: string) => {
+    if (!gzip.write(text)) await once(gzip, 'drain')
+  }
+
+  // `head` closed off by `documents`, spelled out rather than stringified whole.
+  await write(JSON.stringify(head).slice(0, -1) + ',"documents":{')
   const staged: StagedEnvironment[] = []
-  for (const { from, into } of wanted) {
-    const records = await documentsOf(reader, from)
-    documents[into] = records as StageBody['documents'][string]
-    staged.push({ from, into, documents: records.length })
+  for (const [i, { from, into }] of wanted.entries()) {
+    await write(`${i ? ',' : ''}${JSON.stringify(into)}:[`)
+    let count = 0
+    for await (const document of documentsOf(reader, from)) {
+      await write(`${count++ ? ',' : ''}${document}`)
+    }
+    await write(']')
+    staged.push({ from, into, documents: count })
   }
-  return {
-    body: {
-      manifest: manifest as unknown as StageBody['manifest'],
-      environments: environments.map((e) => ({ key: e.key })),
-      folders: folders.map(({ id, name, parentId }) => ({ id, name, parentId })),
-      assets: assets as unknown as StageBody['assets'],
-      documents,
-    },
-    environments: staged,
-  }
+  gzip.end('}}')
+  await ended
+  return { body: Buffer.concat(chunks), environments: staged }
 }
 
 /**
@@ -109,8 +132,8 @@ export async function stage(
   const staged = must(
     await api.POST('/api/v1/projects/{project}/import', {
       params: { path: { project } },
-      body,
-      bodySerializer: (value: unknown) => gzipSync(Buffer.from(JSON.stringify(value), 'utf8')),
+      body: body as unknown as StageBody,
+      bodySerializer: (value: unknown) => value as Buffer,
       headers: { 'content-encoding': 'gzip' },
     }),
   )

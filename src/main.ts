@@ -101,12 +101,24 @@ function context(io: Io, flags: GlobalFlags): Context {
     quiet: flags.quiet,
     color: io.isTTY && !io.env.NO_COLOR,
   })
+  let warnedPlain = false
   const ctx: Context = {
     io,
     flags,
     out,
     config: () => (config ??= loadConfig(flags, io)),
-    apiUrl: () => requireApiUrl(ctx.config()),
+    apiUrl: () => {
+      const apiUrl = requireApiUrl(ctx.config())
+      // Allowed, because a CMS on a private network is often plain http, but never
+      // silent: every request carries the key, and over http anyone on the path reads it.
+      if (!warnedPlain && plainAcrossNetwork(apiUrl)) {
+        warnedPlain = true
+        out.warn(
+          `${apiUrl} is plain http: the key crosses the network unencrypted. Use https unless the network is your own.`,
+        )
+      }
+      return apiUrl
+    },
     project: () => requireProject(ctx.config()),
     env: () => requireEnv(ctx.config()),
     locale: () => ctx.config().locale,
@@ -166,6 +178,13 @@ function registerHelp(program: Command, io: Io): void {
           : describe(target, longNames(globalOptions()))
       new Printer(io, { json: true, quiet: false, color: false }).json(document)
     })
+}
+
+/** An `http://` origin that is not this machine: the one case the key travels in clear. */
+function plainAcrossNetwork(apiUrl: string): boolean {
+  const url = new URL(apiUrl)
+  if (url.protocol !== 'http:') return false
+  return !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
 
 /** Parses `argv`, runs the command, and answers with the exit code (spec §5.3). */

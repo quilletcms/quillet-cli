@@ -58,7 +58,7 @@ export const folders: CommandGroup = {
       .action(async () => {
         const all = await load(ctx)
         if (ctx.flags.json) return ctx.out.json(all)
-        if (all.length === 0) return ctx.out.raw('(none)\n')
+        if (all.length === 0) return ctx.out.text('(none)\n')
         const ids = new Set(all.map((folder) => folder.id))
         const lines: string[] = []
         const walk = (parentId: string | null, depth: number) => {
@@ -75,7 +75,7 @@ export const folders: CommandGroup = {
           }
         }
         walk(null, 0)
-        ctx.out.raw(lines.join('\n') + '\n')
+        ctx.out.text(lines.join('\n') + '\n')
       })
 
     group

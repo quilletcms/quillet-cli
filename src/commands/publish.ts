@@ -96,7 +96,7 @@ export const publish: CommandGroup = {
         const lines = impactLines(impacts)
         const truncated = impacts.some((impact) => impact.affectsTruncated)
         const showImpact = () => {
-          for (const line of lines) ctx.out.raw(line + '\n')
+          for (const line of lines) ctx.out.text(line + '\n')
           if (truncated) ctx.out.warn('More documents are affected than the API lists.')
         }
         if (options.impact) {
@@ -113,7 +113,7 @@ export const publish: CommandGroup = {
         )
         if (ctx.flags.json) return ctx.out.json({ impact: impacts, results })
         if (ctx.flags.quiet) return
-        for (const result of results) ctx.out.raw(resultLine(result) + '\n')
+        for (const result of results) ctx.out.text(resultLine(result) + '\n')
       })
 
     program
@@ -132,7 +132,7 @@ export const publish: CommandGroup = {
         )
         if (ctx.flags.json) return ctx.out.json(results)
         if (ctx.flags.quiet) return
-        for (const result of results) ctx.out.raw(resultLine(result) + '\n')
+        for (const result of results) ctx.out.text(resultLine(result) + '\n')
       })
   },
 }

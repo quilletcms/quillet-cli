@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
+import type { ArchiveReader } from '../../src/backup/archive.js'
 import { abort, commit, stage, state, uploadNeeded } from '../../src/backup/import.js'
 import { NO_IMPORT_ROUTE, backup } from '../../src/commands/backup.js'
 import { run } from '../../src/main.js'
@@ -62,6 +63,32 @@ describe('stage', () => {
     const staged = await stage(apiOver(fake.fetch), 'target', reader, { env: 'preview' })
     expect(Object.keys(fake.store.staged?.documents ?? {})).toEqual(['preview'])
     expect(staged.environments).toEqual([{ from: 'main', into: 'preview', documents: 6 }])
+  })
+
+  it('reads the archived documents a few at a time, not every file at once', async () => {
+    const archive = await backupArchive()
+    // Every read is held a tick, so reads started together overlap and are counted.
+    let open = 0
+    let most = 0
+    const reader: ArchiveReader = {
+      ...archive,
+      json: async <T>(path: string): Promise<T> => {
+        open++
+        most = Math.max(most, open)
+        await new Promise((tick) => setTimeout(tick, 1))
+        try {
+          return await archive.json<T>(path)
+        } finally {
+          open--
+        }
+      },
+    }
+    const fake = importFake()
+    await stage(apiOver(fake.fetch), 'target', reader)
+    expect(fake.store.staged?.documents.main).toHaveLength(6)
+    // A restore of ten thousand documents opened ten thousand files together and ran
+    // out of descriptors (EMFILE); the bound is what the rest of the restore uses.
+    expect(most).toBeLessThanOrEqual(4)
   })
 
   it('without a target it stages every environment under its own key', async () => {
