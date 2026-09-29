@@ -1,15 +1,27 @@
 name: publish
+# Publishes the tag it is given to npm: a v* tag pushed by hand, or the tag the release
+# workflow has just made, which a push with the workflow's own token cannot trigger.
 on:
   push:
     tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        description: the tag to publish, such as v0.1.0
+        type: string
+        required: true
 permissions:
   contents: read
   id-token: write
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -19,12 +31,13 @@ jobs:
       - name: tag matches package.json version
         run: >
           node -e 'const v=JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version,
-          t=process.env.GITHUB_REF_NAME.replace(/^v/,"");
+          t=process.env.TAG.replace(/^v/,"");
           if (v!==t) { console.error(`tag ${t} does not match package.json version ${v}`); process.exit(1) }'
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npm publish --provenance --access public
+      # npm signs provenance only for a public repository; a private one is refused it.
+      - run: npm publish --access public ${{ github.event.repository.private && ' ' || '--provenance' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

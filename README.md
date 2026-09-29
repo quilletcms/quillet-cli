@@ -289,6 +289,21 @@ The integration suite runs only when `QUILLET_SMOKE_URL`, `QUILLET_SMOKE_PROJECT
 `QUILLET_SMOKE_MANAGEMENT_KEY` and `QUILLET_SMOKE_RESTORE_ENV` are all set; without them it prints
 one line and skips.
 
+### Releasing
+
+A release is cut from `main` by the `release` workflow, run by hand:
+
+```bash
+gh workflow run release.yml -f bump=patch          # or minor, major
+gh workflow run release.yml -f version=0.1.0       # an exact version, such as the first one
+gh workflow run release.yml -f dry_run=true        # check, build and pack; push nothing
+```
+
+It runs the checks, sets the version in `package.json`, commits it to `main`, tags it `v<version>`,
+publishes that tag to npm and opens a GitHub release with notes from the commits since the last
+tag. It stops before tagging if the tag or the npm version already exists, or if the `NPM_TOKEN`
+repository secret is not set. Pushing a `v*` tag by hand publishes it the same way.
+
 ## License
 
 MIT

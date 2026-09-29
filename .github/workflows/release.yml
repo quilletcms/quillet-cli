@@ -1,0 +1,124 @@
+name: release
+# Run by hand from the Actions tab (or `gh workflow run release.yml`): checks main,
+# sets the version, commits it, tags it, publishes that tag to npm and opens a GitHub
+# release for it. A tag pushed with the workflow's own token starts no other workflow,
+# so this one hands the tag to publish.yml itself rather than waiting for the push.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: patch, minor or major — ignored when a version is given
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: an exact version instead, such as 0.1.0 for the first release
+        type: string
+        required: false
+      dry_run:
+        description: check, build and pack only; nothing is pushed, tagged or published
+        type: boolean
+        default: false
+concurrency:
+  group: release
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A release is cut from main, not ${GITHUB_REF_NAME}."
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: set the version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$VERSION" ]; then
+            npm version "$VERSION" --no-git-tag-version --allow-same-version
+          else
+            npm version "$BUMP" --no-git-tag-version
+          fi
+          version=$(node -p 'require("./package.json").version')
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag is already tagged."
+            exit 1
+          fi
+          if npm view "@quillet/cli@$version" version >/dev/null 2>&1; then
+            echo "::error::@quillet/cli@$version is already on npm."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: what the package holds
+        run: npm pack --dry-run
+      # Before anything is pushed: a tag with nothing to publish it is a release half made.
+      - name: npm token is set
+        if: ${{ !inputs.dry_run }}
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "::error::Set the NPM_TOKEN repository secret before releasing."
+            exit 1
+          fi
+      - name: commit and tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # A version given equal to package.json's own changes nothing to commit.
+          if ! git diff --quiet; then
+            git commit -am "chore: release $TAG"
+          fi
+          git tag -a "$TAG" -m "$TAG"
+          # Both or neither: main moved on since the checkout means the push is refused.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+
+  publish:
+    needs: tag
+    if: ${{ !inputs.dry_run }}
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
+
+  github-release:
+    needs: [tag, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: release notes from the commits since the last tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$TAG"
