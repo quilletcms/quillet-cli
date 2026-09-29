@@ -67,9 +67,9 @@ export const schemas: CommandGroup = {
         if (ctx.flags.json) ctx.out.json(response)
         else {
           for (const result of failed) {
-            ctx.out.raw(`${result.key} (${result.locale}): ${firstError(result)}\n`)
+            ctx.out.text(`${result.key} (${result.locale}): ${firstError(result)}\n`)
           }
-          if (!ctx.flags.quiet && failed.length === 0) ctx.out.raw(summary + '\n')
+          if (!ctx.flags.quiet && failed.length === 0) ctx.out.text(summary + '\n')
         }
         // The count is the answer, so it is also the refusal: §6 asks for exit 1.
         if (failed.length) throw new CliError(summary)

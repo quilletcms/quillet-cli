@@ -104,3 +104,38 @@ describe('Printer', () => {
     expect(stderrOf(io)).toBe('\x1b[31mNo project.\x1b[39m\n\x1b[33mcareful\x1b[39m\n')
   })
 })
+
+describe('text the server wrote', () => {
+  // A title, a key or an error message is the server's, and a terminal acts on what it
+  // is sent: an escape sequence in one could rewrite the screen or the window title.
+  const hostile = 'Intro\u001b]0;pwned\u0007\u001b[2J\u009b31m\u0000done'
+  const clean = 'Intro]0;pwned[2J31mdone'
+
+  it('reaches the terminal with its control characters taken out', () => {
+    const io = fakeIo()
+    const out = new Printer(io, { json: false, quiet: false, color: false })
+    out.list([{ title: hostile }], [{ header: 'TITLE', value: (r) => r.title }])
+    out.show({ title: hostile })
+    out.done(`Saved ${hostile}.`)
+    out.text(`kept ${hostile} (en-US)\n`)
+    out.warn(hostile)
+    out.progress(hostile)
+    out.error(new ApiError(hostile, { status: 400, code: 'bad', fields: { title: hostile } }))
+    const everything = stdoutOf(io) + stderrOf(io)
+    // eslint-disable-next-line no-control-regex
+    expect(everything).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/)
+    expect(stdoutOf(io)).toContain(clean)
+    expect(stderrOf(io)).toContain(`  title: ${clean}`)
+  })
+
+  it('keeps line breaks and tabs, and leaves a body and --json as they are', () => {
+    const io = fakeIo()
+    const out = new Printer(io, { json: false, quiet: false, color: false })
+    out.done('one\n\ttwo')
+    out.raw('\u001b[1mbody\u001b[0m')
+    expect(stdoutOf(io)).toBe('one\n\ttwo\n\u001b[1mbody\u001b[0m')
+    const j = fakeIo()
+    new Printer(j, { json: true, quiet: false, color: false }).json({ title: hostile })
+    expect(JSON.parse(stdoutOf(j))).toEqual({ title: hostile })
+  })
+})

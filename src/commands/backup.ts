@@ -123,7 +123,7 @@ async function asDrafts(
   const outline =
     `${uploads} assets to upload, ${plan.assets.length - uploads} to reuse; ` +
     `${plan.documents.length} documents to create or update; publish ${publishing}`
-  if (!ctx.flags.json) ctx.io.stdout(`${outline}\n${LOSSY}\n`)
+  if (!ctx.flags.json) ctx.out.text(`${outline}\n${LOSSY}\n`)
   if (options.dryRun) {
     if (ctx.flags.json) ctx.out.json(plan)
     return
@@ -174,7 +174,7 @@ async function throughImport(
   const outline =
     `${plural(needed, 'asset')} to upload, ${staged.assets.reused.length} already held; ` +
     environments.map((e) => `${e.from} → ${e.into} (${plural(e.documents, 'document')})`).join(', ')
-  if (!ctx.flags.json) ctx.io.stdout(`${outline}\n`)
+  if (!ctx.flags.json) ctx.out.text(`${outline}\n`)
   if (options.dryRun) {
     // Nothing was written, and the staged rows do not wait an hour to be swept.
     await abort(api, project, staged.id)

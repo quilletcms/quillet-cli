@@ -179,7 +179,7 @@ export const assets: CommandGroup = {
             )
             uploaded.push(asset)
             if (!ctx.flags.json && !ctx.flags.quiet) {
-              ctx.out.raw(`Uploaded ${asset.name} as ${asset.id} (${formatSize(asset.size)}).\n`)
+              ctx.out.text(`Uploaded ${asset.name} as ${asset.id} (${formatSize(asset.size)}).\n`)
             }
           }
           if (ctx.flags.json) ctx.out.json(uploaded)
