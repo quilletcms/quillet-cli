@@ -2,14 +2,16 @@ import {
   existsSync,
   linkSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CliError } from '../../src/api/errors.js'
 import {
   MANIFEST,
@@ -221,5 +223,52 @@ describe('the writer', () => {
     await expect(writer.file(documentPath('..', 'x', 'en-US'), '{}')).rejects.toThrow(CliError)
     expect(existsSync(join(dirname(out), 'pwned.json'))).toBe(false)
     for (const dir of scratchDirectories()) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('keeps the older .tgz when a pack fails, and leaves nothing half-written beside it', async () => {
+    const out = join(temp(), 'backup.tgz')
+    writeFileSync(out, 'OLDER BACKUP')
+    const before = new Set(scratchDirectories())
+    const writer = openWriter(out, 'tgz')
+    await writer.file('project.json', '{}')
+    // The staged file vanishes before the pack: tar fails on a path it was told to add.
+    const [staging] = scratchDirectories().filter((dir) => !before.has(dir))
+    rmSync(join(staging, 'project.json'))
+    await expect(writer.finish(manifest)).rejects.toThrow()
+    expect(readFileSync(out, 'utf8')).toBe('OLDER BACKUP')
+    expect(readdirSync(dirname(out))).toEqual(['backup.tgz'])
+  })
+
+  it('writes a backup only its owner can read, through either kind', async () => {
+    // A backup holds drafts and private files: not for every account on the machine.
+    const tgz = join(temp(), 'backup.tgz')
+    await write(tgz, 'tgz')
+    expect(statSync(tgz).mode & 0o777).toBe(0o600)
+    const dir = join(temp(), 'backup')
+    await write(dir, 'dir')
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+})
+
+describe('an interrupted run', () => {
+  it('removes every scratch copy on SIGINT and SIGTERM, then leaves by the same signal', async () => {
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+      const before = new Set(scratchDirectories())
+      const writer = openWriter(join(temp(), 'backup.tgz'), 'tgz')
+      await writer.file('project.json', '{}')
+      const [staging] = scratchDirectories().filter((dir) => !before.has(dir))
+      expect(existsSync(staging)).toBe(true)
+      // The process is not really signalled here: what matters is that the copy goes
+      // first and that the signal is then raised again for the default to end the run.
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+      try {
+        // As Node delivers one: the listener is handed the signal's own name.
+        process.emit(signal, signal)
+        expect(existsSync(staging)).toBe(false)
+        expect(kill).toHaveBeenCalledWith(process.pid, signal)
+      } finally {
+        kill.mockRestore()
+      }
+    }
   })
 })

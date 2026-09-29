@@ -114,32 +114,49 @@ export function documentPath(env: string, key: string, locale: string): string {
  * A `.tgz` is staged and unpacked under `os.tmpdir()`, and what lands there is a full
  * plain copy of the archive — private bytes included. Every one is tracked so that
  * `finish` and `close` remove it, and so that a run that ends before either of those
- * but still returns through Node — a failed pack, a thrown command — does not leave
- * the copy behind.
- *
- * A signal does not come back through Node: `process.on('exit')` does not run on
- * SIGINT, so a Ctrl-C mid-backup leaves whatever was being built. That is why a
- * directory backup builds in a `.partial` beside its target rather than in place —
- * the leftover is named, obvious, and safe to delete.
+ * — a failed pack, a thrown command, a Ctrl-C — does not leave the copy behind. The
+ * `.partial` a backup is built in beside its target is tracked the same way.
  */
 const scratchDirs = new Set<string>()
 let sweeping = false
+let listening = false
 
-/** Remembers `dir` so that a run returning through Node without `finish` removes it. */
+/** Synchronous: nothing asynchronous runs on the way out. */
+function sweep(): void {
+  for (const left of scratchDirs) {
+    try {
+      rmSync(left, { recursive: true, force: true })
+    } catch {
+      // Best effort: the process is already leaving.
+    }
+  }
+  scratchDirs.clear()
+}
+
+/**
+ * A signal does not come back through Node, so `exit` alone would leave the copy on a
+ * Ctrl-C. The handler sweeps, steps aside and raises the signal again, so the run still
+ * ends the way that signal ends it — the shell sees 130, not a clean exit.
+ */
+function onSignal(signal: NodeJS.Signals): void {
+  sweep()
+  process.removeListener('SIGINT', onSignal)
+  process.removeListener('SIGTERM', onSignal)
+  listening = false
+  process.kill(process.pid, signal)
+}
+
+/** Remembers `dir` so that a run ending without `finish` removes it. */
 function track(dir: string): string {
   scratchDirs.add(dir)
   if (!sweeping) {
     sweeping = true
-    // Synchronous: nothing asynchronous runs on the way out.
-    process.on('exit', () => {
-      for (const left of scratchDirs) {
-        try {
-          rmSync(left, { recursive: true, force: true })
-        } catch {
-          // Best effort: the process is already leaving.
-        }
-      }
-    })
+    process.on('exit', sweep)
+  }
+  if (!listening) {
+    listening = true
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
   }
   return dir
 }
@@ -149,14 +166,19 @@ async function scratch(what: string): Promise<string> {
 }
 
 /**
- * Where a directory backup is built: beside its target, so the finished tree can be
- * renamed into place on the same filesystem, and named `<target>.<hex>.partial` so
- * that one left by a Ctrl-C — which no exit handler gets to clean up — says what it
- * is and can simply be deleted.
+ * Where a backup is built: beside its target, so the finished one can be renamed into
+ * place on the same filesystem, and named `<target>.<hex>.partial` so that one left by
+ * a kill no handler sees says what it is and can simply be deleted.
+ */
+const partialName = (target: string) => `${target}.${randomBytes(4).toString('hex')}.partial`
+
+/**
+ * A directory backup's tree. Its owner's alone: a backup holds drafts and private
+ * files, which are not for every account on the machine.
  */
 async function partial(target: string): Promise<string> {
-  const dir = `${target}.${randomBytes(4).toString('hex')}.partial`
-  await mkdir(dir, { recursive: true })
+  const dir = partialName(target)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
   return track(dir)
 }
 
@@ -204,8 +226,18 @@ export function openWriter(out: string, kind: 'dir' | 'tgz'): ArchiveWriter {
       await file(MANIFEST, JSON.stringify(manifest, null, 2) + '\n')
       const built = await root()
       if (kind === 'tgz') {
+        // Packed beside the target and renamed over it, so a pack that fails keeps the
+        // backup that was there. Created empty first, so the tar is never readable by
+        // anyone but its owner, not even while it is being written.
+        const packed = track(partialName(target))
         try {
-          await create({ gzip: true, cwd: built, file: target, portable: true }, [...paths].sort())
+          await writeFile(packed, '', { mode: 0o600 })
+          await create({ gzip: true, cwd: built, file: packed, portable: true }, [...paths].sort())
+          await rename(packed, target)
+          scratchDirs.delete(packed)
+        } catch (cause) {
+          await discard(packed)
+          throw cause
         } finally {
           // The archive is the tar; the staged copy goes, packed or not.
           await discard(built)
