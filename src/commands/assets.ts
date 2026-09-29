@@ -3,6 +3,7 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -265,6 +266,9 @@ export const assets: CommandGroup = {
         // out: a dropped connection or a wrong checksum leaves the file that was there,
         // and nothing half-written under either name.
         const partial = `${path}.${randomBytes(4).toString('hex')}.partial`
+        // Opened here, not by the stream: its own open is asynchronous and could land
+        // after a failed pipeline had already removed the file, recreating it.
+        const sink = createWriteStream(partial, { fd: openSync(partial, 'w') })
         let sha256: string
         try {
           await pipeline(
@@ -275,7 +279,7 @@ export const assets: CommandGroup = {
                 yield chunk
               }
             },
-            createWriteStream(partial),
+            sink,
           )
           sha256 = digest.digest('hex')
           if (sha256 !== asset.sha256) {
@@ -285,6 +289,9 @@ export const assets: CommandGroup = {
           }
           renameSync(partial, path)
         } catch (cause) {
+          // Closed first, so the descriptor is let go before the name is. Not `once`,
+          // which rejects on the stream's own error — the one this catch is handling.
+          await new Promise<void>((done) => (sink.closed ? done() : sink.once('close', done)))
           rmSync(partial, { force: true })
           throw cause
         }
