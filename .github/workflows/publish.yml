@@ -1,10 +1,15 @@
 name: publish
-# Publishes the tag it is given to npm: a v* tag pushed by hand, or the tag the release
-# workflow has just made, which a push with the workflow's own token cannot trigger.
+# Publishes the tag it is given to npm, and only when asked: the release workflow calls
+# it with the tag it has just made, and it can be run by hand for a tag that exists
+# already — to retry a publish that failed, say. Pushing a tag publishes nothing.
 on:
-  push:
-    tags: ['v*']
   workflow_call:
+    inputs:
+      tag:
+        description: the tag to publish, such as v0.1.0
+        type: string
+        required: true
+  workflow_dispatch:
     inputs:
       tag:
         description: the tag to publish, such as v0.1.0
@@ -17,11 +22,11 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: refs/tags/${{ inputs.tag }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
