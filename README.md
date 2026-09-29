@@ -302,7 +302,10 @@ gh workflow run release.yml -f dry_run=true        # check, build and pack; push
 It runs the checks, sets the version in `package.json`, commits it to `main`, tags it `v<version>`,
 publishes that tag to npm and opens a GitHub release with notes from the commits since the last
 tag. It stops before tagging if the tag or the npm version already exists, or if the `NPM_TOKEN`
-repository secret is not set. Pushing a `v*` tag by hand publishes it the same way.
+repository secret is not set.
+
+Nothing publishes on its own: pushing a tag starts no workflow. To publish a tag that exists
+already, such as one whose publish failed, run `gh workflow run publish.yml -f tag=v0.1.0`.
 
 ## License
 
