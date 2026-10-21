@@ -3,7 +3,7 @@
 The command line for [Quillet](https://github.com/quilletcms/quillet-cms). It reads and writes
 content, publishes it, manages components, files and folders, generates TypeScript types, keeps a
 folder of a repository in sync with an environment, and takes backups — everything over the
-management API (`/api/v1`), with `--json` on every command. Node 22.12+ (developed on 26).
+management API (`/api/v1`), with `--json` on every command. Node 22.13+ (developed on 26).
 
 ```bash
 npm install -g @quillet/cli
