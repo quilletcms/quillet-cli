@@ -66,8 +66,8 @@ jobs:
             echo "::error::$tag is already tagged."
             exit 1
           fi
-          if npm view "@quillet/cli@$version" version >/dev/null 2>&1; then
-            echo "::error::@quillet/cli@$version is already on npm."
+          if npm view "@quilletcms/cli@$version" version >/dev/null 2>&1; then
+            echo "::error::@quilletcms/cli@$version is already on npm."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"

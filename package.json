@@ -1,5 +1,5 @@
 {
-  "name": "@quillet/cli",
+  "name": "@quilletcms/cli",
   "version": "1.0.0",
   "description": "The Quillet CMS command line",
   "license": "MIT",
