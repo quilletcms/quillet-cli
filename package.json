@@ -1,6 +1,6 @@
 {
   "name": "@quillet/cli",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "The Quillet CMS command line",
   "license": "MIT",
   "type": "module",
