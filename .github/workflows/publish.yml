@@ -2,6 +2,9 @@ name: publish
 # Publishes the tag it is given to npm, and only when asked: the release workflow calls
 # it with the tag it has just made, and it can be run by hand for a tag that exists
 # already — to retry a publish that failed, say. Pushing a tag publishes nothing.
+# No token is stored anywhere: the package on npm trusts this repository's release.yml
+# and publish.yml (its trusted publishers), and the job proves which one it is with the
+# identity GitHub issues it. Keep both configured when either file is renamed.
 on:
   workflow_call:
     inputs:
@@ -21,7 +24,8 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    # The npm environment holds NPM_TOKEN and admits only runs from main.
+    # The npm environment admits only runs from main or a v* tag, and is part of what
+    # npm checks the job's identity against.
     environment: npm
     env:
       TAG: ${{ inputs.tag }}
@@ -44,7 +48,5 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # npm signs provenance only for a public repository; a private one is refused it.
-      - run: npm publish --access public ${{ github.event.repository.private && ' ' || '--provenance' }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # npm adds provenance itself once the repository is public; a private one gets none.
+      - run: npm publish --access public

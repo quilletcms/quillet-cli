@@ -27,8 +27,6 @@ permissions:
 jobs:
   tag:
     runs-on: ubuntu-latest
-    # The npm environment holds NPM_TOKEN; the token check below reads it from there.
-    environment: npm
     permissions:
       contents: write
     outputs:
@@ -77,16 +75,6 @@ jobs:
           echo "Releasing $tag" >> "$GITHUB_STEP_SUMMARY"
       - name: what the package holds
         run: npm pack --dry-run
-      # Before anything is pushed: a tag with nothing to publish it is a release half made.
-      - name: npm token is set
-        if: ${{ !inputs.dry_run }}
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NPM_TOKEN" ]; then
-            echo "::error::Set the NPM_TOKEN repository secret before releasing."
-            exit 1
-          fi
       - name: commit and tag
         if: ${{ !inputs.dry_run }}
         env:
@@ -108,7 +96,6 @@ jobs:
     uses: ./.github/workflows/publish.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
-    secrets: inherit
     permissions:
       contents: read
       id-token: write
