@@ -12,7 +12,7 @@
     "url": "git+https://github.com/quilletcms/quillet-cli.git"
   },
   "bin": {
-    "quillet": "./dist/cli.js"
+    "quillet": "dist/cli.js"
   },
   "files": [
     "dist",

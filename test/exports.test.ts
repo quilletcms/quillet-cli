@@ -46,10 +46,11 @@ describe('the shipped command tree', () => {
 
   it('names the built bin that package.json publishes', () => {
     const bin = JSON.parse(
-      // The file every published install links `quillet` to.
+      // The file every published install links `quillet` to. No leading `./`: npm 11 treats
+      // that form as invalid at publish time and drops the bin from the published manifest.
       readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8'),
     ) as { bin: Record<string, string> }
-    expect(bin.bin.quillet).toBe('./dist/cli.js')
+    expect(bin.bin.quillet).toBe('dist/cli.js')
     expect(existsSync(join(import.meta.dirname, '..', 'src', 'cli.ts'))).toBe(true)
   })
 })
