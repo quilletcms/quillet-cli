@@ -1,11 +1,11 @@
 {
-  "name": "@quillet/cli",
-  "version": "0.1.0",
+  "name": "@quilletcms/cli",
+  "version": "1.0.0",
   "description": "The Quillet CMS command line",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.13"
   },
   "repository": {
     "type": "git",
@@ -31,7 +31,7 @@
     "format": "prettier --write .",
     "api:sync": "node scripts/api-sync.mjs",
     "api:types": "openapi-typescript openapi.json -o src/api/schema.ts",
-    "prepare": "npm run build"
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@inquirer/prompts": "^8.7.2",
