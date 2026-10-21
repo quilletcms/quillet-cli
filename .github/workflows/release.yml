@@ -27,6 +27,8 @@ permissions:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    # The npm environment holds NPM_TOKEN; the token check below reads it from there.
+    environment: npm
     permissions:
       contents: write
     outputs:
