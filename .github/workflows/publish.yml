@@ -21,6 +21,8 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # The npm environment holds NPM_TOKEN and admits only runs from main.
+    environment: npm
     env:
       TAG: ${{ inputs.tag }}
     steps:
