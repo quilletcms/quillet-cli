@@ -399,7 +399,7 @@ describe('the key grammar', () => {
     ])
   })
 
-  it('accepts _index, _schemas, _singletons and a dotted segment', async () => {
+  it('accepts _index, _schemas, _singletons, _lakes and a dotted segment', async () => {
     const { fetch, calls } = fakeApi({
       'GET /api/v1/projects/acme/envs/main/documents/*': ({ path }) => [
         200,
@@ -427,18 +427,29 @@ describe('the key grammar', () => {
       ),
     ).toBe(0)
     expect(
+      await run(['content', 'get', '_lakes/checkout-errors'], fakeIo({ env, fetch }), [content]),
+    ).toBe(0)
+    expect(
       await run(['content', 'get', 'docs/v1.2/intro'], fakeIo({ env, fetch }), [content]),
     ).toBe(0)
     expect(calls.map((c) => c.path)).toEqual([
       '/api/v1/projects/acme/envs/main/documents/docs/_index',
       '/api/v1/projects/acme/envs/main/documents/_schemas/hero',
       '/api/v1/projects/acme/envs/main/documents/_singletons/settings',
+      '/api/v1/projects/acme/envs/main/documents/_lakes/checkout-errors',
       '/api/v1/projects/acme/envs/main/documents/docs/v1.2/intro',
     ])
   })
   it('refuses a bare reserved word and a shouted segment, without a request', async () => {
     const { fetch, calls } = fakeApi({})
-    for (const key of ['_schemas', '_singletons', 'Docs/Intro', 'docs//intro', 'docs/_index/a']) {
+    for (const key of [
+      '_schemas',
+      '_singletons',
+      '_lakes',
+      'Docs/Intro',
+      'docs//intro',
+      'docs/_index/a',
+    ]) {
       const io = fakeIo({ env, fetch })
       expect(await run(['content', 'get', key], io, [content])).toBe(2)
       expect(stderrOf(io)).toContain('is not a document key')

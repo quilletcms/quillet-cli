@@ -602,6 +602,53 @@ describe('pull', () => {
     })
   })
 
+  it('writes a data lake as the json file it is, its title in the sidecar', async () => {
+    // A lake's field order is the order the API delivers its fields in, so the file
+    // must hold them in the order they came, not sorted.
+    const content = {
+      done: { $ref: 'common/done' },
+      cardDeclined: { $ref: 'errors/card-declined' },
+    }
+    const dir = workingCopy({})
+    const { api } = server([
+      {
+        key: '_lakes/checkout-errors',
+        locale: 'en-US',
+        type: 'json',
+        content,
+        version: 3,
+        title: 'Checkout errors',
+      },
+    ])
+    // A `_lakes/` scope also asks for `_lakes/_index` in each locale; the 404 for it is
+    // no problem and writes nothing.
+    const out = await pull(
+      api,
+      'acme',
+      'main',
+      dir,
+      [{ prefix: '_lakes/' }],
+      ['en-US', 'uk-UA'],
+      {},
+      { force: false },
+    )
+    expect(out.problems).toEqual([])
+    expect(out.written.map((path) => path.replace(dir + '/', ''))).toEqual([
+      '_lakes/checkout-errors.en-US.json',
+    ])
+    expect(read(dir, '_lakes/checkout-errors.en-US.json')).toBe(
+      JSON.stringify(content, null, 2) + '\n',
+    )
+    expect(JSON.parse(read(dir, '_lakes/checkout-errors.en-US.meta.json'))).toEqual({
+      title: 'Checkout errors',
+    })
+    expect(out.lock[lockKey('_lakes/checkout-errors', 'en-US')]).toEqual({
+      version: 3,
+      hash: contentHash(content),
+      meta: { title: 'Checkout errors' },
+    })
+  })
+
   it('refuses a body whose hash is not the hash the server reported, naming the key', async () => {
     const dir = workingCopy({})
     const { api } = server([

@@ -679,3 +679,64 @@ describe('push', () => {
     expect(before).toEqual({ [lockKey('docs/intro', 'en-US')]: { version: 3, hash: hash('a') } })
   })
 })
+
+describe('a data lake', () => {
+  it('plans a lake from its file and sends it back unchanged, in the ordinary batch', async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-push-')), 'content')
+    mkdirSync(join(dir, '_lakes'), { recursive: true })
+    writeFileSync(
+      join(dir, '_lakes', 'checkout-errors.en-US.json'),
+      '{\n  "done": { "$ref": "common/done" },\n  "cardDeclined": { "$ref": "errors/card-declined" }\n}\n',
+    )
+    writeFileSync(
+      join(dir, '_lakes', 'checkout-errors.en-US.meta.json'),
+      '{"title":"Checkout errors"}',
+    )
+    const p = plan(report([entry('_lakes/checkout-errors', 'new-local')]), dir, {
+      allowDelete: false,
+      force: false,
+    })
+    expect(p.upserts).toEqual([
+      {
+        key: '_lakes/checkout-errors',
+        locale: 'en-US',
+        type: 'json',
+        content: { done: { $ref: 'common/done' }, cardDeclined: { $ref: 'errors/card-declined' } },
+        meta: { title: 'Checkout errors' },
+        baseHash: null,
+      },
+    ])
+
+    const bodies: { documents?: { key: string; content: unknown; title?: unknown }[] }[] = []
+    const { api } = client({
+      [BULK]: ({ body }) => {
+        const sent = body as (typeof bodies)[number]
+        bodies.push(sent)
+        return [
+          200,
+          {
+            results: (sent.documents ?? []).map((d) => ({
+              key: d.key,
+              locale: 'en-US',
+              status: 'created',
+              version: 1,
+            })),
+          },
+        ]
+      },
+    })
+    await push(api, 'acme', 'main', [{ prefix: '_lakes/' }], p, {})
+    // One batch: a lake is not a component, so nothing has to land before it.
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0].documents?.map((d) => d.key)).toEqual(['_lakes/checkout-errors'])
+    // The `{ "$ref" }`s and the title reach the server as the files hold them, the
+    // fields in their file order, since a lake delivers its fields in stored order.
+    const sent = bodies[0].documents![0]
+    expect(sent.content).toEqual({
+      done: { $ref: 'common/done' },
+      cardDeclined: { $ref: 'errors/card-declined' },
+    })
+    expect(Object.keys(sent.content as object)).toEqual(['done', 'cardDeclined'])
+    expect(sent.title).toBe('Checkout errors')
+  })
+})

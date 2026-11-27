@@ -121,8 +121,8 @@ function readSync(raw: unknown, file: string): SyncConfig {
     const e = entry as Record<string, unknown>
     // One predicate for the whole tool: `init` refuses a prefix before it writes it
     // and the loader refuses one after, so a repository can never hold a scope that
-    // only one of them accepts. It is the CMS's own key grammar, `_schemas/` and
-    // `_singletons/` included.
+    // only one of them accepts. It is the CMS's own key grammar, `_schemas/`,
+    // `_singletons/` and `_lakes/` included.
     if (!e || typeof e.prefix !== 'string' || !validPrefix(e.prefix)) {
       throw new UsageError(
         `sync.scope[${i}].prefix in ${file} must be a folder path ending in /, like docs/`,
