@@ -75,7 +75,7 @@ section the SDK ignores:
 working directory, or the file `QUILLET_CONFIG` names. Any string may hold `${VAR}`; a credential
 variable in the file is refused. A scope prefix is a folder path in the CMS's own key grammar —
 lowercase segments of letters, digits, dots, dashes and underscores — and the reserved
-`_schemas/` and `_singletons/` are prefixes like any other.
+`_schemas/`, `_singletons/` and `_lakes/` are prefixes like any other.
 
 Precedence, highest first: flags (`--api-url`, `--project`, `--env`, `--locale`), environment
 (`QUILLET_API_URL`, `QUILLET_PROJECT`, `QUILLET_ENV`, `QUILLET_LOCALE`), the file, defaults. A
@@ -105,8 +105,11 @@ Some details worth knowing before you reach for `--help`:
 
 - A document key is a path like `docs/intro`. Folder settings (`docs/_index`), components
   (`_schemas/hero`) and singletons (`_singletons/nav`) are documents too, written with the same
-  `content` commands; `schemas get|put|delete` is sugar over `_schemas/`. `content list` hides
-  folder settings the way the dashboard's tree does — `--include-index` lists them too.
+  `content` commands; `schemas get|put|delete` is sugar over `_schemas/`. Data lakes
+  (`_lakes/checkout-errors`) are `json` documents too: a field map of `{ "$ref" }`s in the
+  project's default locale, edited with the same `content` commands; there is no lake command.
+  `content list` hides folder settings the way the dashboard's tree does — `--include-index`
+  lists them too.
 - `content restore <key> <version>` takes the version as a **positional argument** —
   `--version` belongs to the program itself. It writes the old body back as a new draft
   and says so; `--publish` makes that draft live in the same run.
@@ -136,10 +139,12 @@ seed/content. Edit sync in .quilletrc.`
 
 **Layout.** `<contentDir>/<key>.<locale>.<ext>`, with `ext` `json`, `md` or `txt` by document
 type. A folder's settings live at `<contentDir>/<folder>/_index.<locale>.json` (the root's at
-`<contentDir>/_index.<locale>.json`), components at `<contentDir>/_schemas/<name>.<locale>.json`
-and singletons at `<contentDir>/_singletons/<name>.<locale>.json`. A `json` file holds the body
-and nothing else; `title`, `order`, `tags`, `schema` and `searchable` live in a sidecar
-`<key>.<locale>.meta.json` beside it, so a Markdown file stays valid Markdown.
+`<contentDir>/_index.<locale>.json`), components at `<contentDir>/_schemas/<name>.<locale>.json`,
+singletons at `<contentDir>/_singletons/<name>.<locale>.json`, and data lakes at
+`<contentDir>/_lakes/<name>.<locale>.json` — the default locale only, since a lake has no
+translations. A `json` file holds the body and nothing else; `title`, `order`, `tags`, `schema`
+and `searchable` live in a sidecar `<key>.<locale>.meta.json` beside it, so a Markdown file stays
+valid Markdown.
 
 A sync scope names folders, so it never carries the root's own settings; manage that document
 with `content put _index` (and read it with `content get _index`) instead.

@@ -23,6 +23,7 @@ import {
   readBody,
   readMeta,
   scanLocal,
+  validKey,
   validPrefix,
   writeDoc,
 } from '../../src/sync/layout.js'
@@ -289,6 +290,40 @@ describe('the reserved shapes and dotted keys', () => {
     expect(inScope('docs/_index', 'en-US', scope)).toBe(true)
     expect(inScope('docs/guides/_index', 'en-US', scope)).toBe(true)
   })
+
+  it('carries a data lake both ways, and refuses the folder alone', () => {
+    expect(pathFor('content', '_lakes/checkout-errors', 'en-US', 'json')).toBe(
+      join('content', '_lakes', 'checkout-errors.en-US.json'),
+    )
+    expect(parsePath('content', join('content', '_lakes', 'checkout-errors.en-US.json'))).toEqual({
+      key: '_lakes/checkout-errors',
+      locale: 'en-US',
+      type: 'json',
+    })
+    expect(validKey(['_lakes', 'checkout-errors'])).toBe(true)
+    // `_lakes` is a folder and names no document; nor is it a folder anywhere but the root.
+    expect(validKey(['_lakes'])).toBe(false)
+    expect(validKey(['docs', '_lakes', 'x'])).toBe(false)
+    expect(parsePath('content', join('content', '_lakes.en-US.json'))).toBeNull()
+  })
+
+  it('scans a lake into a document in any locale, and leaves the locale rule to the API', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-layout-')), 'content')
+    mkdirSync(join(dir, '_lakes'), { recursive: true })
+    writeFileSync(
+      join(dir, '_lakes', 'checkout-errors.en-US.json'),
+      '{"done":{"$ref":"common/done"}}',
+    )
+    // A lake has no translations, but refusing this one is the API's call (a 422 on
+    // push), so the scan keeps it a document rather than leaving it behind as a stray.
+    writeFileSync(join(dir, '_lakes', 'checkout-errors.uk-UA.json'), '{}')
+    const scan = scanLocal(dir, [{ prefix: '_lakes/' }])
+    expect(scan.docs.map((d) => `${d.key} ${d.locale}`)).toEqual([
+      '_lakes/checkout-errors en-US',
+      '_lakes/checkout-errors uk-UA',
+    ])
+    expect(scan.ignored).toEqual([])
+  })
 })
 
 describe('two files for one document', () => {
@@ -335,6 +370,12 @@ describe('validPrefix', () => {
     expect(validPrefix('../')).toBe(false)
     expect(validPrefix('docs/_schemas/')).toBe(false)
     expect(validPrefix('_private/')).toBe(false)
+  })
+
+  it('accepts _lakes/ at the root only', () => {
+    expect(validPrefix('_lakes/')).toBe(true)
+    expect(validPrefix('docs/_lakes/')).toBe(false)
+    expect(validPrefix('_lakes')).toBe(false)
   })
 })
 
