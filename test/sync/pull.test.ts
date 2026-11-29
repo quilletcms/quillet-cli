@@ -649,6 +649,39 @@ describe('pull', () => {
     })
   })
 
+  it('writes a lake whose property names are dotted paths exactly as they came', async () => {
+    // A lake's property names are dotted paths the API expands on delivery; the file
+    // keeps them flat, as one property each, never split into nested objects.
+    const content = {
+      'errors.card-declined': { $ref: 'errors/card-declined' },
+      'general.buttons.add': { $ref: 'general/buttons/add' },
+      done: { $ref: 'common/done' },
+    }
+    const dir = workingCopy({})
+    const { api } = server([
+      { key: '_lakes/site', locale: 'en-US', type: 'json', content, version: 4 },
+    ])
+    const out = await pull(
+      api,
+      'acme',
+      'main',
+      dir,
+      [{ prefix: '_lakes/' }],
+      ['en-US'],
+      {},
+      { force: false },
+    )
+    expect(out.problems).toEqual([])
+    expect(read(dir, '_lakes/site.en-US.json')).toBe(JSON.stringify(content, null, 2) + '\n')
+    const written = JSON.parse(read(dir, '_lakes/site.en-US.json'))
+    expect(Object.keys(written)).toEqual(['errors.card-declined', 'general.buttons.add', 'done'])
+    expect(written).not.toHaveProperty(['errors'])
+    expect(out.lock[lockKey('_lakes/site', 'en-US')]).toEqual({
+      version: 4,
+      hash: contentHash(content),
+    })
+  })
+
   it('refuses a body whose hash is not the hash the server reported, naming the key', async () => {
     const dir = workingCopy({})
     const { api } = server([

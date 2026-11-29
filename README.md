@@ -106,8 +106,11 @@ Some details worth knowing before you reach for `--help`:
 - A document key is a path like `docs/intro`. Folder settings (`docs/_index`), components
   (`_schemas/hero`) and singletons (`_singletons/nav`) are documents too, written with the same
   `content` commands; `schemas get|put|delete` is sugar over `_schemas/`. Data lakes
-  (`_lakes/checkout-errors`) are `json` documents too: a field map of `{ "$ref" }`s in the
-  project's default locale, edited with the same `content` commands; there is no lake command.
+  (`_lakes/site`) are `json` documents too: one flat object in the project's default locale
+  whose property names are dotted paths and whose values are `{ "$ref" }`s —
+  `{ "errors.card-declined": { "$ref": "errors/card-declined" } }` — edited with the same
+  `content` commands; there is no lake command. The API checks the paths on push and delivers
+  the lake as the nested object they describe; the file stays flat.
   `content list` hides folder settings the way the dashboard's tree does — `--include-index`
   lists them too.
 - `content restore <key> <version>` takes the version as a **positional argument** —

@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createApi } from '../../src/api/client.js'
 import { DecisionError } from '../../src/api/errors.js'
-import type { DiffEntry, DiffReport, Verdict } from '../../src/sync/diff.js'
+import { diff, type DiffEntry, type DiffReport, type Verdict } from '../../src/sync/diff.js'
 import { contentHash } from '../../src/sync/layout.js'
 import { lockKey, type Lock } from '../../src/sync/lock.js'
 import { plan, push, type PushPlan } from '../../src/sync/push.js'
 import { fakeApi, type Answer, type Route } from '../helpers/fake-api.js'
+import { answerDiff } from './helpers/fake-cms.js'
 
 const BULK = 'POST /api/v1/projects/acme/envs/main/sync/bulk'
 const scope = [{ prefix: 'docs/' }]
@@ -738,5 +739,103 @@ describe('a data lake', () => {
     })
     expect(Object.keys(sent.content as object)).toEqual(['done', 'cardDeclined'])
     expect(sent.title).toBe('Checkout errors')
+  })
+
+  // A lake's property names are dotted paths; the CLI sends them as the file holds
+  // them and leaves checking and expanding them to the API.
+  const lakeWith = (text: string) => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'quillet-push-')), 'content')
+    mkdirSync(join(dir, '_lakes'), { recursive: true })
+    writeFileSync(join(dir, '_lakes', 'site.en-US.json'), text)
+    return dir
+  }
+
+  const recordingBulk = (
+    bodies: { documents?: { key: string; content: unknown }[] }[],
+  ): Record<string, Route> => ({
+    [BULK]: ({ body }) => {
+      const sent = body as (typeof bodies)[number]
+      bodies.push(sent)
+      return [
+        200,
+        {
+          results: (sent.documents ?? []).map((d) => ({
+            key: d.key,
+            locale: 'en-US',
+            status: 'created',
+            version: 1,
+          })),
+        },
+      ]
+    },
+  })
+
+  it('sends a lake whose property names are dotted paths exactly as the file holds them', async () => {
+    const content = {
+      'errors.card-declined': { $ref: 'errors/card-declined' },
+      'general.buttons.add': { $ref: 'general/buttons/add' },
+      done: { $ref: 'common/done' },
+    }
+    const dir = lakeWith(JSON.stringify(content, null, 2) + '\n')
+    const p = plan(report([entry('_lakes/site', 'new-local')]), dir, {
+      allowDelete: false,
+      force: false,
+    })
+
+    const bodies: { documents?: { key: string; content: unknown }[] }[] = []
+    const { api } = client(recordingBulk(bodies))
+    await push(api, 'acme', 'main', [{ prefix: '_lakes/' }], p, {})
+    expect(bodies).toHaveLength(1)
+    const sent = bodies[0].documents![0]
+    expect(sent.key).toBe('_lakes/site')
+    expect(sent.content).toEqual(content)
+    expect(Object.keys(sent.content as object)).toEqual([
+      'errors.card-declined',
+      'general.buttons.add',
+      'done',
+    ])
+    expect(sent.content).toHaveProperty(['errors.card-declined'], { $ref: 'errors/card-declined' })
+    expect(sent.content).not.toHaveProperty(['errors'])
+  })
+
+  it('pushes nothing for a lake of dotted paths left as it was pulled, or only reordered', async () => {
+    const content = {
+      'errors.card-declined': { $ref: 'errors/card-declined' },
+      'general.buttons.add': { $ref: 'general/buttons/add' },
+      done: { $ref: 'common/done' },
+    }
+    const dir = lakeWith(JSON.stringify(content, null, 2) + '\n')
+    const lock: Lock = {
+      [lockKey('_lakes/site', 'en-US')]: { version: 4, hash: contentHash(content) },
+    }
+    const remote = [{ key: '_lakes/site', locale: 'en-US', version: 4, hash: contentHash(content) }]
+    const DIFF = 'POST /api/v1/projects/acme/envs/main/sync/diff'
+    const bodies: { documents?: { key: string; content: unknown }[] }[] = []
+    const { api, calls } = client({
+      [DIFF]: ({ body }): Answer => [200, answerDiff(body, remote)],
+      ...recordingBulk(bodies),
+    })
+    const lakes = [{ prefix: '_lakes/' }]
+
+    const first = await diff(api, 'acme', 'main', dir, lakes, lock)
+    expect(first.entries.map((e) => [e.key, e.status])).toEqual([['_lakes/site', 'unchanged']])
+    const p = plan(first, dir, { allowDelete: false, force: false })
+    expect(p.upserts).toEqual([])
+    await push(api, 'acme', 'main', lakes, p, lock)
+
+    // The same paths and references, reordered and on one line.
+    writeFileSync(
+      join(dir, '_lakes', 'site.en-US.json'),
+      JSON.stringify({
+        done: content.done,
+        'general.buttons.add': content['general.buttons.add'],
+        'errors.card-declined': content['errors.card-declined'],
+      }),
+    )
+    const second = await diff(api, 'acme', 'main', dir, lakes, lock)
+    expect(second.entries.map((e) => [e.key, e.status])).toEqual([['_lakes/site', 'unchanged']])
+
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([DIFF, DIFF])
+    expect(bodies).toHaveLength(0)
   })
 })
