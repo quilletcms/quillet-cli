@@ -4,8 +4,8 @@ import tseslint from 'typescript-eslint'
 import prettier from 'eslint-config-prettier'
 
 export default tseslint.config(
-  // `.claude/**` holds nested git worktrees: gitignored, but eslint would lint them otherwise.
-  { ignores: ['dist/**', 'coverage/**', 'src/api/schema.ts', '.claude/**'] },
+  // Other checkouts of this repository kept inside it are gitignored, but eslint would lint them otherwise.
+  { ignores: ['dist/**', 'coverage/**', 'src/api/schema.ts', '.*/worktrees/**'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   prettier,

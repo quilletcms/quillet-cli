@@ -7,5 +7,4 @@ coverage/
 .env
 .env.*
 !.env.example
-.superpowers/
-.claude/worktrees
+.*/worktrees/
