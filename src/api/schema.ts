@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which build this is
+         * @description The package version this installation runs — the one a release tags the image with — and the commit it was built from, when the build recorded one in `BUILD_REVISION`. `revision` is `null` for a checkout running from source.
+         */
+        get: operations["about.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/github": {
         parameters: {
             query?: never;
@@ -33,7 +53,7 @@ export interface paths {
         };
         /**
          * Finish signing in with GitHub
-         * @description Where GitHub sends the browser back. Checks the state, exchanges the code, reads the verified email and the organisation memberships, and either sets the session cookie and redirects to the requested path, or redirects to `/login?error=<code>&provider=github`. The codes are `oauth_state`, `oauth_denied`, `oauth_no_email`, `oauth_not_member` and `oauth_failed`.
+         * @description Where GitHub sends the browser back. Checks the state, exchanges the code, reads the verified email and the organisation memberships, and either sets the session cookie and redirects to the requested path, or redirects to `/login?error=<code>&provider=github`. The codes are `oauth_state`, `oauth_denied`, `oauth_no_email`, `oauth_not_member`, `oauth_no_account` (no account yet while `AUTH_REGISTRATION=closed`) and `oauth_failed`.
          */
         get: operations["auth.githubCallback"];
         put?: never;
@@ -73,7 +93,7 @@ export interface paths {
         };
         /**
          * Finish signing in with Google
-         * @description Where Google sends the browser back. Checks the state, exchanges the code, reads the verified email and the Workspace domain, and either sets the session cookie and redirects to the requested path, or redirects to `/login?error=<code>&provider=google`. The codes are `oauth_state`, `oauth_denied`, `oauth_no_email`, `oauth_not_member` and `oauth_failed`.
+         * @description Where Google sends the browser back. Checks the state, exchanges the code, reads the verified email and the Workspace domain, and either sets the session cookie and redirects to the requested path, or redirects to `/login?error=<code>&provider=google`. The codes are `oauth_state`, `oauth_denied`, `oauth_no_email`, `oauth_not_member`, `oauth_no_account` (no account yet while `AUTH_REGISTRATION=closed`) and `oauth_failed`.
          */
         get: operations["auth.googleCallback"];
         put?: never;
@@ -164,6 +184,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change your password
+         * @description Verifies the current password and stores the new one, which is held to the same rule as registration. A wrong or missing current password is a 422 on `currentPassword`. An account that signs in with GitHub or Google and has no password yet (`hasPassword` on `auth.me` is false) sets its first one without a current password, and can then sign in with its email as well; a `currentPassword` sent anyway is ignored. Session only: a personal access token or an API key is refused, so a leaked credential cannot make itself permanent. Rate limited per address, like `login`.
+         */
+        post: operations["auth.changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/register": {
         parameters: {
             query?: never;
@@ -175,7 +215,7 @@ export interface paths {
         put?: never;
         /**
          * Create an account
-         * @description Rate limited per address. Registering does not sign you in: call `login` next. Answers 403 while `AUTH_REGISTRATION=closed`.
+         * @description Rate limited per address. Registering does not sign you in: call `login` next. Answers 404 while `AUTH_REGISTRATION=closed`, as if the route did not exist.
          */
         post: operations["auth.register"];
         delete?: never;
@@ -199,7 +239,7 @@ export interface paths {
         put?: never;
         /**
          * Mint a personal access token
-         * @description Session only, and the only response that ever carries the secret. The token authenticates as you, over HTTP basic as `tokenId:secret`, with every right you have in every project — for as long as it lives, which is why an expiry is worth choosing. It cannot mint further tokens.
+         * @description Session only, and the only response that ever carries the secret. The token authenticates as you, over HTTP basic as `tokenId:secret`, with every right you have in every project — for as long as it lives, which is why an expiry is worth choosing. It cannot mint further tokens. `app` is free text naming the app the token is for when it is minted as a connected app; left out, it is a token for a terminal. `scopes` limits the token to those scopes, still within your own role in each project; left out, the token may do everything you may.
          */
         post: operations["auth.createToken"];
         delete?: never;
@@ -228,6 +268,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/tokens/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a revoked personal access token
+         * @description Session only. Deletes the row of a token that has already been revoked, so it leaves the list for good; a token that still works is refused with `not_revoked` — revoke it first. Nothing else changes: the token was already answering 401. Somebody else’s token is a 404, exactly as an id that never existed is.
+         */
+        post: operations["auth.removeToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/locales": {
         parameters: {
             query?: never;
@@ -242,6 +302,90 @@ export interface paths {
         get: operations["locales.list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check an authorization request
+         * @description Session only: what the dashboard’s approval page calls with the query an MCP client sent it. Validates the client, the redirect URI (matched exactly against registration), PKCE (`S256` only) and the `resource`, and answers what to show: the client’s name — attacker-chosen, so text only — beside the host its codes go to, the scopes to pre-tick, and the lifetimes on offer. A request that fails is a 422 per field and is never redirected.
+         */
+        get: operations["oauth.authorizeRequest"];
+        put?: never;
+        /**
+         * Approve an authorization request
+         * @description Session only. The authorization request’s parameters again, with the `scopes` the person left ticked (at least one) and the lifetime they chose. Re-validates everything `oauth.authorizeRequest` does and answers the registered redirect URI with a one-time `code`, valid for 120 seconds, and the client’s `state`. Nothing is minted until the client redeems the code with its PKCE verifier.
+         */
+        post: operations["oauth.approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register an OAuth client
+         * @description RFC 7591 dynamic client registration, for MCP assistants. Public and rate limited per address. Every client is public: no secret is issued, and PKCE (`S256`) is what binds a token request to the client that started the flow. Metadata other than `client_name` and `redirect_uris` is ignored, and the answer says what was registered; a client that sends no name is named after the host of its first redirect URI. A redirect URI must be `https`, `http` to `localhost`, `127.0.0.1` or `[::1]`, or an app’s own scheme (`com.example.app:`, `cursor:`; never `ws`, `wss`, `ftp`, `file`, `javascript`, `data`, `vbscript`, `blob` or `about`), never carries a fragment, and is written the way a URL parser writes it back (`https://claude.ai` may omit the root slash). A client unused for 90 days is deleted; a token issued to it being used counts as use.
+         */
+        post: operations["oauth.register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a token
+         * @description RFC 7009 token revocation, as a form. Public and rate limited per address. A token that verifies is revoked at once, exactly as from the Connected apps page. The answer is the same `200` for a token that is unknown, already revoked, expired or not a token at all; only a request with no `token` is refused.
+         */
+        post: operations["oauth.revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange an authorization code for a token
+         * @description RFC 6749 authorization-code grant with PKCE, as a form. Public and rate limited per address. The code is single-use, lives 120 seconds and is spent by the first request that presents it, right or wrong; `client_id` and `redirect_uri` must be the ones it was issued for and `code_verifier` must hash to its challenge. The token is a personal token named after the client, with the scopes and lifetime the person approved, sent as `Authorization: Bearer`. No refresh token: when it expires, run the flow again. Refusals are `400` with RFC 6749 `error` and `error_description`.
+         */
+        post: operations["oauth.token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -263,7 +407,7 @@ export interface paths {
         put?: never;
         /**
          * Create a project
-         * @description The caller becomes its owner, and the project’s environments are created alongside it in one transaction. A session only: a key is issued for one project and cannot make another. `locales` and `defaultLocale` must come from `GET /locales`; a tag outside it is a 422 on `locales.N` or `defaultLocale`. `environments` is a list of `{ key, name? }` — the key rules are the ones `POST /environments` enforces, a repeated key is a 422 on `environments.N.key`, and a missing `name` is the key with its first letter capitalised. Omit the list and the project gets one environment, `prod` (“Prod”). `defaultEnvironment` names the one that carries `isDefault` and defaults to the first in the list; naming one that is not listed is a 422 on `defaultEnvironment`. `settings` is opaque to the API and capped at 64 KB serialised; a larger one is a 422 on `settings`.
+         * @description The caller becomes its owner, and the project’s environments are created alongside it in one transaction. A session only: a key is issued for one project and cannot make another. `locales` and `defaultLocale` must come from `GET /locales`; a tag outside it is a 422 on `locales.N` or `defaultLocale`. `environments` is a list of `{ key, name? }` — the key rules are the ones `POST /environments` enforces, a repeated key is a 422 on `environments.N.key`, and a missing `name` is the key with its first letter capitalised. Omit the list and the project gets one environment, `prod` (“Prod”). `defaultEnvironment` names the one that carries `isDefault` and defaults to the first in the list; naming one that is not listed is a 422 on `defaultEnvironment`. `settings` is opaque to the API and capped at 64 KB serialised; a larger one is a 422 on `settings`. One key inside it is reserved: `settings.search` must be `{ "enabled": boolean }` when present, and controls whether the delivery API answers searches for this project. It defaults to **on**. Turning it off deletes the project’s search index; turning it back on rebuilds it in the background.
          */
         post: operations["projects.create"];
         delete?: never;
@@ -286,12 +430,16 @@ export interface paths {
         get: operations["projects.get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a project
+         * @description Owners only, and not undoable. Removes the project with everything in it: its environments, documents and versions, assets and their files, folders, API keys, webhooks and their deliveries, imports, search entries, promotion records and memberships. Every key of the project stops working, every URL under its slug and its old slugs answers 404, and those slugs are free for any project to take. The database rows go in one transaction; the asset files and cached answers are removed right after it.
+         */
+        delete: operations["projects.delete"];
         options?: never;
         head?: never;
         /**
          * Update a project
-         * @description Owners only, and never the slug: the slug is the project’s URL, and renaming it would break every link, key and cached response pointing at the old one. A locale being *added* must come from `GET /locales` (422 on `locales.N`); one the project already holds is kept as it is. A locale being *removed* must hold no live document in any environment, or the update is refused with 409 `in_use` naming them. The default locale cannot be removed without moving it first. **Moving the default locale is refused with 409 `in_use` while any binding would move with it**, and `usedBy` names the rows a binding is read from — a component (`_schemas/<name>`), a folder’s `_index`, or a key’s default-locale row — because those are the rows that would have to say the same thing at the new locale. Every binding in this API is read from the row at the default locale, so moving it silently unbound every document in the project at once, and an unbound body is stored and served exactly as it was sent. A project that holds a component therefore cannot change its default locale, since a schema exists only in the default locale and cannot be prepared at the new one: that is a migration rather than a form field. A project with no bindings moves freely. `settings` is opaque to the API and capped at 64 KB serialised; a larger one is a 422 on `settings`.
+         * @description Owners only. A new `slug` renames the project: the old slug joins `previousSlugs` and keeps answering for this project — every API, delivery and asset URL written with it still works, and no other project can take it — until it is removed with `DELETE /projects/{project}/previous-slugs/{slug}`. A slug that is another project’s, current or old, is a 422 on `slug`; taking back one of this project’s own old slugs is allowed. A locale being *added* must come from `GET /locales` (422 on `locales.N`); one the project already holds is kept as it is. A locale being *removed* must hold no live document in any environment, or the update is refused with 409 `in_use` naming them. The default locale cannot be removed without moving it first. **Moving the default locale is refused with 409 `in_use` while any binding would move with it**, and `usedBy` names the rows a binding is read from — a component (`_schemas/<name>`), a folder’s `_index`, or a key’s default-locale row — because those are the rows that would have to say the same thing at the new locale. Every binding in this API is read from the row at the default locale, so moving it silently unbound every document in the project at once, and an unbound body is stored and served exactly as it was sent. A project that holds a component therefore cannot change its default locale, since a schema exists only in the default locale and cannot be prepared at the new one: that is a migration rather than a form field. A project with no bindings moves freely. `settings` is opaque to the API and capped at 64 KB serialised; a larger one is a 422 on `settings`. One key inside it is reserved: `settings.search` must be `{ "enabled": boolean }` when present, and controls whether the delivery API answers searches for this project. It defaults to **on**. Turning it off deletes the project’s search index; turning it back on rebuilds it in the background. A `settings` write replaces the whole bag, so a `search` that is to be kept must be sent with it.
          */
         patch: operations["projects.update"];
         trace?: never;
@@ -377,7 +525,7 @@ export interface paths {
         put?: never;
         /**
          * Create an environment
-         * @description Owners only. An environment is part of the project’s shape rather than its content, and every one of them is another copy for editors to keep in step. Never the default — that is decided when the project is created.
+         * @description Owners only. An environment is part of the project’s shape rather than its content, and every one of them is another copy for editors to keep in step. Never the default — that is decided when the project is created. `cloneFrom` names another environment of this project to start from: every document that is **published** there is copied in as version 1, already published here, and `includeDrafts` copies the draft head too — as a second version where it differs, and as the only version for a document that was never published. `includeDrafts` without `cloneFrom` is refused. A clone copies content and nothing else: `previewUrl` is per environment and is never copied, a translation’s review is not carried over, and the schema binding, references, assets and preview of every row are derived again from the body that landed. The environment appears only once the copy is complete, and a clone that fails leaves nothing behind. It shares the promotion rate limit, and it is recorded in this environment’s promotion trail as a `clone`.
          */
         post: operations["environments.create"];
         delete?: never;
@@ -405,6 +553,30 @@ export interface paths {
          * @description Owners only. Removes the environment and, in the same transaction, every document and version in it, and revokes every key bound to it — a revoked key stays in the key list with a `revokedAt` and, its environment being gone, `env: null` and `envDeleted: true` — which is what tells it apart from a key that was never bound to an environment. After the commit every cached delivery answer for the environment is retired. The project’s default environment cannot be deleted: 422 on `env`. The counts say what went: `documents` is every row removed — deleted-but-recoverable ones and folder `_index` metadata included — so it may exceed what `GET …/environments/{env}` counted.
          */
         delete: operations["environments.delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an environment
+         * @description Owners only. The name, the website preview URL, or both; a field left out is left as it is, and `previewUrl: null` clears it. The key and `isDefault` cannot be changed — the key is what published content is addressed by. `previewUrl` is held to the same address rule as a webhook URL, with the same sentences: `https://` unless the installation sets `WEBHOOK_ALLOW_HTTP`, no username or password, at most 2048 characters, and a host that resolves to a private address is refused unless the installation sets `WEBHOOK_ALLOW_PRIVATE_NETWORKS`. Quillet never requests the URL itself — the editor’s browser does — so the check is defence in depth rather than egress control.
+         */
+        patch: operations["environments.update"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/envs/{env}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare two environments
+         * @description A read-only report of how this environment stands against another, folder by folder and locale by locale. The environment in the path is the **target** — the one a later promotion would write into — and `from` names the source. Needs only `content:read`: running it twice answers the same report.
+         */
+        post: operations["promotion.compare"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -453,6 +625,106 @@ export interface paths {
          * @description Soft: the document stops being served, its history stays, and a later write to the same key brings it back where it left off. Refused with 409 `in_use` while live content still references the key — the references route says what. Deleting a component (`_schemas/<name>`) is refused with 409 `in_use` and the message `This component is in use.` while anything is bound to it — a live json document by its own `schema`, by the default locale’s row for its key, by a folder’s `defaultSchema` or by being its singleton, or another component that embeds or references it; `usedBy` names the first 50, sorted by key then locale. Deleting the default locale’s row of a key does not unbind the key: its component is read from that row whether or not the row is deleted, so every translation stays bound to it, including one written after the delete. The remaining translations are given that component explicitly as well, in the same transaction; a key with more than 100 of them is refused with 409 `in_use` instead. Deleting a folder’s `_index` in the default locale is refused the same way, with the message `This folder binds documents to a component.`, while its `defaultSchema` is what binds live documents under it — `usedBy` names them. No operation may leave a document whose stored body was written under a binding without that binding: an unbound body is stored and served exactly as it was sent. Delete those documents, or bind them directly, and the folder goes. An `_index` in any other locale binds nothing and is never refused for this. The folder’s `syncSource` is decided before the document is looked for, so an actor the folder refuses hears the same 403 whether or not the key exists: the 404 is not an existence oracle for a folder the caller may not read.
          */
         delete: operations["documents.delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/envs/{env}/lakes/{name}/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the fields of a data lake, and each copy’s state in every locale
+         * @description The fields of the data lake `_lakes/{name}` as its **current** version holds them — the draft head, what an editor is looking at — in the order the lake stores them (a one-segment path that is a plain whole number from `0` to `4294967294` without leading zeros, such as `404`, comes first, in ascending order; order carries no meaning), each with the copy it points at in every project locale. A field’s `name` is its path: 1 to 8 segments of letters, numbers, `-` and `_`, joined by `.`, at most 256 characters, and no segment is `__proto__` — such as `errors.card-declined`. A path is a copy or a group of other paths, never both. A 1.4.0 field name is a one-segment path. The states describe what delivery would serve. `published`: the locale has its own published version of the copy. `draft`: the locale has a row with no published version, so delivery falls back to the default locale or, when that has nothing published either, answers null. `inherited`: the locale has no row, and delivery answers the default locale’s published version. `missing`: the locale has no row and the default locale has nothing published, so delivery answers null. `preview` is the string delivery would serve there, trimmed and cut to 120 characters; it is absent for a json copy and wherever delivery would answer null. A copy with no live row in any locale, or a key a lake cannot hold, is `exists: false` with no locales. Answered from a fixed number of queries however many fields the lake has. 404 when the lake has no document; 422 on `name` for a name no lake could have.
+         */
+        get: operations["documents.lakeFields"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/envs/{env}/preview-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a website preview token
+         * @description A pass to one document, in one locale, of this environment, valid for fifteen minutes, and the address on the customer’s own site to open it at — the environment’s `previewUrl` with `token`, `key` and `locale` appended, keeping any query it already carried. **Editors and owners only, and people only:** an API key is refused however it is scoped, because a token that opens unpublished work belongs to somebody accountable for it; a personal access token is that person and is accepted. Thirty a minute per credential. The token is not a credential for this API — the delivery read it opens still needs the site’s delivery key — and it is not stored, so it cannot be revoked one at a time. Set the environment’s preview URL first, or this answers 422 on `_form`.
+         */
+        post: operations["environments.previewToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/envs/{env}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote documents from another environment
+         * @description Copies the named documents from `from` into this environment in one transaction: the source’s current head becomes a new draft here, a key the source no longer has is deleted here, and `publish: true` makes them live in the same transaction — which needs `content:publish` as well, and measures every body against this environment’s **published** schemas. Every entry is guarded by the target head the caller last saw. Nothing is applied on any refusal.
+         */
+        post: operations["promotion.promote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/envs/{env}/promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the promotions into an environment
+         * @description Every promotion and clone that committed **into** this environment, newest first. Summaries only: the entries are on the one-record route, so ten records cost ten small rows.
+         */
+        get: operations["promotion.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/envs/{env}/promotions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one promotion
+         * @description One record with what each of its entries did, in the order it was asked for.
+         */
+        get: operations["promotion.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -558,6 +830,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/envs/{env}/search/reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild the search index for an environment
+         * @description Walks every published document in the environment, writes the entries it should have, and deletes every entry the pass did not write. **Idempotent**: running it twice writes the same rows and answers the same counts. It is the repair for the one thing the index cannot fix by itself — a crash between a publish and the index write leaves a page out, or leaves a withdrawn page in, and there is no TTL behind it. Owners only, and **five an hour per environment** rather than per credential: the cost belongs to the environment, so two owners cannot buy ten passes between them. With `settings.search.enabled` false this answers 422 — rebuilding an index that is about to be dropped is not a thing to let somebody wait for.
+         */
+        post: operations["search.reindex"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/envs/{env}/sync/bulk": {
         parameters: {
             query?: never;
@@ -607,7 +899,7 @@ export interface paths {
         };
         /**
          * How complete each locale of a document is
-         * @description Every project locale, in the project’s order, and whether this key exists in it and what it still inherits — measured on the *current* versions with the same merge a save and a publish use, so this, the editor’s inherited-fields panel and a publish’s refusal cannot disagree. Fields the component shares across locales are never counted as missing. Under `translations/` rather than `documents/{key}/translations`, for the reason `versions/` is. 404 when the key has no document in any locale.
+         * @description Every project locale, in the project’s order, and whether this key exists in it and what it still inherits — measured on the *current* versions with the same merge a save and a publish use, so this, the editor’s inherited-fields panel and a publish’s refusal cannot disagree. Fields the component shares across locales are never counted as missing. Under `translations/` rather than `documents/{key}/translations`, for the reason `versions/` is. 404 when the key has no document in any locale, and for a data lake (`_lakes/<name>`), which exists only in the default locale.
          */
         get: operations["documents.translations"];
         put?: never;
@@ -647,7 +939,7 @@ export interface paths {
         };
         /**
          * Generate TypeScript types for every schema
-         * @description One `.d.ts` for the whole environment: an interface per schema, named after it in PascalCase, a `Ref<T>` for the reference properties, and a `Schemas` map from each schema’s name to its type. Every component is one named interface, and an embedded component is that interface by name. Each one leads with `_component?: '<name>'`, from the `const` the API compiles the schema with. A block list naming two or more components requires that marker on every block, so that one is typed as an intersection per member — `((Hero & {_component: 'hero'}) | (Cta & {_component: 'cta'}))[]` — which a site can `switch` on, rule a name out of, and have checked for a case it forgot. `richtext` and `code` fields are `string`, as are `date`, `date-time`, `uri` and `email`; an image, video or file field is `Asset`; a link field is the declared `Link`. `order`, `preview`, `singleton`, `translatable`, `language`, `default`, `minItems` and `maxItems` are annotations and rules this file ignores — a consumer that wants the defaults applied reads `quillet/schemas/*.json`, which is the one place they live. A singleton has no type of its own: the site reads `_singletons/settings` as `Settings`. Published versions by default — what a build against delivery should be typed by — and the drafts with `draft=1`. The `ETag` is taken from the versions the file was generated from, so a client that already has the file spends a 304 to find out nothing has changed. Never stored: the answer follows the drafts, and there is no shared cache this belongs in.
+         * @description One `.d.ts` for the whole environment: an interface per schema, named after it in PascalCase, a `Ref<T>` for the reference properties, and a `Schemas` map from each schema’s name to its type. Every component is one named interface, and an embedded component is that interface by name. Each one leads with `_component?: '<name>'`, from the `const` the API compiles the schema with. A block list naming two or more components requires that marker on every block, so that one is typed as an intersection per member — `((Hero & {_component: 'hero'}) | (Cta & {_component: 'cta'}))[]` — which a site can `switch` on, rule a name out of, and have checked for a case it forgot. `richtext` and `code` fields are `string`, as are `date`, `date-time`, `uri` and `email`; an image, video or file field is `Asset`; a link field is the declared `Link`. `order`, `preview`, `singleton`, `translatable`, `language`, `default`, `minItems` and `maxItems` are annotations and rules this file ignores — a consumer that wants the defaults applied reads `quillet/schemas/*.json`, which is the one place they live. A singleton has no type of its own: the site reads `_singletons/settings` as `Settings`. A `Lakes` map follows `Schemas`: one property per data lake, an object type that follows the lake’s paths — a group is a nested object type, a segment that is not an identifier is quoted — each leaf `string | null` for a text or md copy, the bound `Schemas['<name>'] | null` for a json copy, `unknown | null` otherwise, and `null` for a copy that does not exist. Published versions by default — what a build against delivery should be typed by — and the drafts with `draft=1`. The `ETag` is taken from the versions the file was generated from, so a client that already has the file spends a 304 to find out nothing has changed. Never stored: the answer follows the drafts, and there is no shared cache this belongs in.
          */
         get: operations["schemas.types"];
         put?: never;
@@ -707,7 +999,7 @@ export interface paths {
         };
         /**
          * Find unfinished work across an environment
-         * @description One view at a time — rows with unpublished changes, locales with no translation, partial translations, and translations whose source has moved on since they were reviewed — filtered on the server rather than on a page a client already has. Keys are scanned in order in bounded batches: a request looks at a limited number of distinct keys, says how many in `scanned`, and hands back where the *scan* stopped, so a view that matches almost nothing still ends. Keep following `nextCursor` until it is null; a page with no items and a cursor is normal. Every row carries completeness, review and publication as separate facts. Measured on drafts, like the translations view it is computed with. Folder `_index` documents and `_schemas/` components never appear: neither is content an editor finishes.
+         * @description One view at a time — rows with unpublished changes, locales with no translation, partial translations, and translations whose source has moved on since they were reviewed — filtered on the server rather than on a page a client already has. Keys are scanned in order in bounded batches: a request looks at a limited number of distinct keys, says how many in `scanned`, and hands back where the *scan* stopped, so a view that matches almost nothing still ends. Keep following `nextCursor` until it is null; a page with no items and a cursor is normal. Every row carries completeness, review and publication as separate facts. Measured on drafts, like the translations view it is computed with. Folder `_index` documents, `_schemas/` components and `_lakes/` data lakes never appear: none is content an editor finishes.
          */
         get: operations["documents.workQueue"];
         put?: never;
@@ -777,7 +1069,7 @@ export interface paths {
         put?: never;
         /**
          * Stage an archive
-         * @description The archive of `quillet backup` minus its asset bytes: `manifest.json`, `environments.json`, `folders.json`, `assets/index.json`, and the archived documents of each target environment keyed by that environment’s key. Nothing is written into the project — the answer says which asset bytes to upload next, and the commit is a separate call. Everything is checked here, so that the commit has nothing left to discover: the format must be 1; every named environment must exist and hold no documents at all, deleted ones included (409 `not_empty`); every key must be a legal key and every locale one of the project’s (422 on `locales`, naming the missing ones); every version history must run consecutively upwards with each `contentHash` recomputed and matching; a `published` pointer must name a version the archive carries; every asset id must be an asset id, and an id this project already holds with different bytes — or bytes it already holds under another id — is 409 `asset_conflict`; the bytes still to arrive must fit the project’s quota (409 `quota_exceeded`); and every `{"$asset": …}` and `{"$ref": …}` in every version of every body must resolve, the first against the archive or the project, the second against the same environment’s archive. A staged import lives one hour, and its body limit is `IMPORT_MAX_BYTES` — 256MB by default — rather than `JSON_BODY_LIMIT`; `Content-Encoding: gzip` is decoded before it is measured.
+         * @description The archive of `quillet backup` minus its asset bytes: `manifest.json`, `environments.json`, `folders.json`, `assets/index.json`, and the archived documents of each target environment keyed by that environment’s key. Nothing is written into the project — the answer says which asset bytes to upload next, and the commit is a separate call. Everything is checked here, so that the commit has nothing left to discover: the format must be 1; every named environment must exist and hold no documents at all, deleted ones included (409 `not_empty`); every key must be a legal key and every locale one of the project’s (422 on `locales`, naming the missing ones); every version history must run consecutively upwards with each `contentHash` recomputed and matching, and each version must fit in one 16MB database row, which every version a CMS wrote does — a history of any length is staged; a `published` pointer must name a version the archive carries; every asset id must be an asset id, and an id this project already holds with different bytes — or bytes it already holds under another id — is 409 `asset_conflict`; the bytes still to arrive must fit the project’s quota (409 `quota_exceeded`); and every `{"$asset": …}` and `{"$ref": …}` in every version of every body must resolve, the first against the archive or the project, the second against the same environment’s archive. A staged import lives one hour, and its body limit is `IMPORT_MAX_BYTES` — 256MB by default — rather than `JSON_BODY_LIMIT`; `Content-Encoding: gzip` is decoded before it is measured.
          */
         post: operations["import.stage"];
         delete?: never;
@@ -802,7 +1094,7 @@ export interface paths {
         post?: never;
         /**
          * Abort a staged import
-         * @description Deletes the staged rows and every byte this import put in the store. A file the project was already holding is never touched — those bytes belong to a row that exists and that this import did not write. An import nobody aborts is swept within the hour, which does the same thing.
+         * @description Deletes the staged rows and every byte this import put in the store. A file the project was already holding is never touched — those bytes belong to a row that exists and that this import did not write. Refused with 409 while a commit of this project is in flight, because the rows and objects this would delete are the ones that commit is working from; retry when it has finished. An import nobody aborts is swept once no commit of the project is running, usually within the hour.
          */
         delete: operations["import.abort"];
         options?: never;
@@ -894,6 +1186,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/keys/{keyId}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a revoked API key
+         * @description Owners only. Deletes the row of a key that has already been revoked, so it leaves the list for good; a key that still works is refused with `not_revoked` — revoke it first. Nothing else changes: the key was already answering 401.
+         */
+        post: operations["keys.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/members": {
         parameters: {
             query?: never;
@@ -938,6 +1250,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/previous-slugs/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an old slug
+         * @description Owners only. The old slug stops answering for this project at once — API, delivery and asset URLs written with it answer 404 from then on, including links inside content — and is free for any project to take. 404 for a slug that is not one of `previousSlugs`; the current slug is renamed, never removed.
+         */
+        delete: operations["projects.forgetPreviousSlug"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a project’s webhooks
+         * @description Owners only, and never an API key: a subscription hands the shape of the project’s activity to an outside URL, and the list of where a project’s events go is a map of its integrations. Every subscription of the project, oldest first — at most 20, so no paging.
+         */
+        get: operations["webhooks.list"];
+        put?: never;
+        /**
+         * Create a webhook
+         * @description Owners only, and never an API key: a subscription hands the shape of the project’s activity to an outside URL, and the list of where a project’s events go is a map of its integrations. The only response, with rotate-secret, that carries the secret. The URL must be https:// (http:// only where the deployment allows it), carry no username or password, and resolve to a public address — a private one is refused here and again at delivery. `envs` names environments by key; leave it out, or send null, for all of them. At most 20 per project.
+         */
+        post: operations["webhooks.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/webhooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a webhook
+         * @description Owners only, and never an API key: a subscription hands the shape of the project’s activity to an outside URL, and the list of where a project’s events go is a map of its integrations. One subscription as the list shows it — its URL, its events, its environments, when it last delivered and why it is paused — and never its secret, which is shown only when it is created or rotated.
+         */
+        get: operations["webhooks.get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a webhook
+         * @description Hard, and cascading: its deliveries go with it. A second delete is 404 — unlike a key’s revoke, a webhook is gone.
+         */
+        delete: operations["webhooks.delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a webhook
+         * @description Every field optional; an unknown field is a 422 on that field. A new `url` is checked as on creation and the secret stays. `active: false` cancels the deliveries still waiting; `active: true` on a paused webhook clears the pause and the failure count — redeliver what it missed from its deliveries.
+         */
+        patch: operations["webhooks.update"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/webhooks/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a webhook’s deliveries
+         * @description The last 30 days, newest first, keyset on the delivery id. One `status` at a time, or none. The id carries the millisecond a delivery was written rather than a sequence, so two written in the same instant have no order between them.
+         */
+        get: operations["webhooks.listDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/webhooks/{id}/deliveries/{deliveryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a delivery
+         * @description With its stored payload, every attempt, and the first 4 KB of the last response — text, never rendered.
+         */
+        get: operations["webhooks.getDelivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/webhooks/{id}/deliveries/{deliveryId}/redeliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a delivery again
+         * @description A new delivery with a new id and the original’s payload, `redeliveredFrom` naming it — any status may be redelivered. Refused while the webhook is off; 404 for a delivery the 30-day retention has removed.
+         */
+        post: operations["webhooks.redeliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/webhooks/{id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate a webhook’s secret
+         * @description A new secret, shown once. The old one signs alongside it for 24 hours as a second `v1` in `Quillet-Signature`, then is dropped; rotating again within that time replaces the old one at once.
+         */
+        post: operations["webhooks.rotateSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/webhooks/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test event
+         * @description Writes a `ping` delivery and sends it now, through the same code every delivery uses, answering the finished row — `delivered` with the code, or `failed` with the sentence. Takes as long as the attempt, up to the timeout. Refused while the webhook is off, and past ten a minute per webhook. A ping updates the last delivery and never the failure count.
+         */
+        post: operations["webhooks.test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/d/v1/{project}/assets/{id}": {
         parameters: {
             query?: never;
@@ -967,9 +1451,29 @@ export interface paths {
         };
         /**
          * Read a published document
-         * @description The requested locale’s content, with the project default filling any gap, and `_meta` recording the difference. Every `{ "$ref": … }` in the body is replaced by the document it names — `refs=` levels deep, each resolved into the same locale in its own right, `null` where the target is not published — and `_meta.refs` lists what was reached. Every answer carries a weak `ETag` taken from the resolved body, references included, so a conditional request costs a 304. A folder’s `_index` is not content and is never served here. A field marked `x-quillet.translatable: false` is shared across locales: every merge takes the default locale’s value there, and it is not listed in `_meta.fallbacks` — it is not untranslated, it is shared. Inside a list or a block list the flag is inert, because an array is merged whole. Every `{ "$asset": … }` — at any depth, whatever `refs=` says — becomes the asset’s `InlinedAsset` (`{ id, url, name, mime, size, width, height, alt, variants }`) or `null`, and `_meta.assets` lists each.
+         * @description The requested locale’s content, with the project default filling any gap, and `_meta` recording the difference. Every `{ "$ref": … }` in the body is replaced by the document it names — `refs=` levels deep, each resolved into the same locale in its own right, `null` where the target is not published — and `_meta.refs` lists what was reached. Every answer carries a weak `ETag` taken from the resolved body, references included, so a conditional request costs a 304. A folder’s `_index` is not content and is never served here. A field marked `x-quillet.translatable: false` is shared across locales: every merge takes the default locale’s value there, and it is not listed in `_meta.fallbacks` — it is not untranslated, it is shared. Inside a list or a block list the flag is inert, because an array is merged whole. Every `{ "$asset": … }` — at any depth, whatever `refs=` says — becomes the asset’s `InlinedAsset` (`{ id, url, name, mime, size, width, height, alt, variants }`) or `null`, and `_meta.assets` lists each. `preview=<token>` answers the **draft** instead of the published version: the document’s current version merged with the default locale’s current version by the same per-field fallback, references inlined from *their* drafts, and `_meta.preview: true`. A preview is never cached anywhere — `Cache-Control: no-store`, no `ETag`, no 304 — and is refused with 401 if the token does not name this project, this environment, this key and this locale. `preview` and `at` together is a 422.
          */
         get: operations["delivery.content"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/d/v1/{project}/{env}/lake/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a published data lake
+         * @description The data lake `_lakes/{name}` resolved into one locale. `fields` is a tree: each field’s path (dotted segments such as `errors.card-declined`) is split on `.`. A group is an object holding only its own paths. A leaf holds its copy’s `content`, exactly as `content/<key>?locale=&refs=0` serves it — a string for a `text` or Markdown copy, the merged object for a `json` copy, with the same per-field fallback to the default locale. A group appears where its first path appears, and paths keep stored order inside it, except that a segment written as a plain whole number from `0` to `4294967294` without leading zeros (such as `404`, not `007`) comes first at its level of `fields`, in ascending order, whether it names a copy or a group. In the flat `_meta.fields` only a one-segment path that is such a number moves (`404`, not `errors.404`). Order carries no meaning. A field whose copy has nothing published in the locale asked for or the default one, or does not exist, is `null`, and `_meta.fields` says `{ key, missing: true }` for it; otherwise it names the copy, the locale that answered, the version and what was filled from the default locale, `fallbacks` relative to that copy. `_meta.fields` is flat, keyed by the full path: a path present there is a copy, which is how a json copy is told from a group. Only the **published** lake and published copies are ever served — never a draft. `preview` and `at` are refused with a 422. A copy’s own `{ "$ref" }`s are not followed: a site that needs the nested document reads that copy through `content/`. `{ "$asset" }` pointers inside a json copy are inlined and listed in `_meta.assets` with paths relative to `fields` that run through the groups (`page.home.hero.image`); a Markdown copy is served as its string, and its asset URLs are not reported here. A lake holds at most 10000 fields. An unknown name, a malformed one and a lake with no published version are all a 404. Every answer carries a weak `ETag` taken from the resolved fields, so it moves when the lake or any copy in it changes for this locale — and not when the fields are only reordered.
+         */
+        get: operations["delivery.lake"];
         put?: never;
         post?: never;
         delete?: never;
@@ -987,9 +1491,29 @@ export interface paths {
         };
         /**
          * List published content under a folder
-         * @description The navigation under a prefix: the prefix’s own `_index` as `folder`, the folders below it as their published `_index` describes them, and the items in it. Each of the three is null or empty rather than absent when there is nothing to say. Bodies are deliberately absent. The reserved folder `_singletons/` is listed like any other — `_singletons/<name>` is the one instance of the component `<name>` and reports it as its `schema`, which is how a site reads its settings — while `_schemas/` never appears.
+         * @description The navigation under a prefix: the prefix’s own `_index` as `folder`, the folders below it as their published `_index` describes them, and the items in it. Each of the three is null or empty rather than absent when there is nothing to say. Bodies are deliberately absent. The reserved folder `_singletons/` is listed like any other — `_singletons/<name>` is the one instance of the component `<name>` and reports it as its `schema`, which is how a site reads its settings — while `_schemas/` and `_lakes/` never appear. `preview=<token>` answers the **drafts**: every document under the prefix that has a current version, `publishedAt: null` for those never published, and the folders drawn from the current `_index` documents. A listing is not one document, so the token is checked for this project and this environment only. It is never cached — `Cache-Control: no-store`, no `ETag`, no 304 — and `preview` and `at` together is a 422.
          */
         get: operations["delivery.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/d/v1/{project}/{env}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search published content
+         * @description The published pages that answer `q`, best first, each naming the document, the heading the answer was found under and that heading’s `anchor` — so a site can link straight to the place rather than to the page. `snippet` is plain text: the site marks the terms itself. Only **published** content is ever searched, in one environment. A locale with nothing published for a key is answered from the project’s default locale, and that hit carries `fallbackLocale` — but only where the key has *nothing* in the requested locale, because a hit whose snippet is in a language the reader will not be served is a lie. `prefix` and `tags` filter exactly as they do on `list`. `q` may use Mongo’s own grammar (`"a phrase"`, `-excluded`); there is no fuzzy matching and no prefix matching. Paging reaches the first 200 results and no further: `total` is the size of that window and is exact for everything reachable. `score` is comparable within one answer and meaningless across two. `preview` and `at` are refused with a 422 — there is no draft in this index and it stores one state, the present. A project that has turned search off answers **404**: the route does not exist for it.
+         */
+        get: operations["delivery.search"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1042,6 +1566,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Which build of Quillet this is: the package version a release tags the image with, and the commit it was built from when the build recorded one. */
+        AboutView: {
+            version: string;
+            revision: string | null;
+        };
         /** @description The envelope used where the answer is about the request as a whole rather than about a field: 401, plain 403, and 404. `error` is a machine code in every envelope this API serves — `unauthorized`, `forbidden`, `not_found`, or `http_<status>` for a status none of them names — and never a human reason phrase. `message` is the sentence to show somebody. */
         ApiError: {
             error: string;
@@ -1137,6 +1666,19 @@ export interface components {
             github: boolean;
             google: boolean;
         };
+        /** @description The approved request’s redirect URI, carrying a one-time code. */
+        AuthorizeRedirectView: {
+            redirectTo: string;
+        };
+        /** @description A valid authorization request, as the approval page shows it. */
+        AuthorizeRequestView: {
+            client: {
+                name: string;
+                redirectHost: string;
+            };
+            scopes: ("read" | "write" | "publish")[];
+            lifetimes: ("30d" | "90d" | "365d")[];
+        };
         /** @description A push named a base for some documents and the server has moved past it. Nothing was applied. `conflicts` lists each one with the head it has now; pull, resolve, and push again. */
         BaseMismatch: {
             /** @enum {string} */
@@ -1161,11 +1703,113 @@ export interface components {
             status: "created" | "updated" | "unchanged" | "deleted" | "not-found";
             version: number | null;
         };
+        /** @description How one document stands in the target against the source: the two heads, and what a promotion of it would do. */
+        CompareItem: {
+            key: string;
+            locale: string;
+            /** @enum {string} */
+            status: "added" | "changed" | "unchanged" | "removed";
+            type: string;
+            targetType: string | null;
+            title: string | null;
+            sourceVersion: number | null;
+            sourceHash: string | null;
+            targetVersion: number | null;
+            targetHash: string | null;
+            metadataDiffers: boolean;
+            missingRefs: string[];
+        };
+        /** @description A page of a comparison between two environments. */
+        CompareResponse: {
+            from: string;
+            to: string;
+            summary: {
+                added: number;
+                changed: number;
+                removed: number;
+                unchanged: number;
+            } | null;
+            items: components["schemas"]["CompareItem"][];
+            nextCursor: string | null;
+        };
         /** @description Two writers reached the same document at once and this one lost every attempt it was allowed. Nothing is broken: read again and retry. */
         Conflict: {
             /** @enum {string} */
             error: "conflict";
             message: string;
+        };
+        /** @description A freshly created or rotated webhook. The `secret` appears in this response and nowhere else, ever — store it now or rotate the webhook for a new one. */
+        CreatedWebhookView: {
+            id: string;
+            name: string;
+            url: string;
+            events: ("content.published" | "content.unpublished" | "content.deleted" | "schema.published" | "asset.created" | "asset.updated" | "asset.deleted" | "environment.created" | "environment.deleted")[];
+            envs: string[] | null;
+            active: boolean;
+            paused: components["schemas"]["WebhookPause"] | null;
+            lastDelivery: components["schemas"]["WebhookLastDelivery"] | null;
+            consecutiveFailures: number;
+            verifySnippet: string;
+            createdBy: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            updatedAt: string;
+            secret: string;
+        };
+        /** @description One attempt of a delivery. */
+        DeliveryAttempt: {
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            at: string;
+            code: number | null;
+            error: string | null;
+            durationMs: number;
+        };
+        /** @description A delivery with its payload, every attempt and the response excerpt. */
+        DeliveryDetailView: {
+            id: string;
+            /** @enum {string} */
+            event: "content.published" | "content.unpublished" | "content.deleted" | "schema.published" | "asset.created" | "asset.updated" | "asset.deleted" | "environment.created" | "environment.deleted" | "ping";
+            env: string | null;
+            /** @enum {string} */
+            status: "pending" | "delivering" | "delivered" | "failed";
+            attempts: number;
+            maxAttempts: number;
+            lastCode: number | null;
+            lastError: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            lastAttemptAt: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            nextAttemptAt: string | null;
+            redeliveredFrom: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            completedAt: string | null;
+            payload: components["schemas"]["DeliveryPayload"];
+            log: components["schemas"]["DeliveryAttempt"][];
+            response: string | null;
         };
         /** @description A folder below the requested prefix. */
         DeliveryFolder: {
@@ -1195,7 +1839,7 @@ export interface components {
              * Format: date-time
              * @example 2026-01-31T12:00:00.000Z
              */
-            publishedAt: string;
+            publishedAt: string | null;
             contentHash: string;
         };
         /** @description The navigation under a folder: the prefix’s own `_index` as `folder`, what is published below it, and where each of those sits. Bodies are deliberately absent — a menu of a hundred pages would carry a hundred of them. */
@@ -1205,6 +1849,54 @@ export interface components {
             folder: components["schemas"]["DeliveryFolderMeta"] | null;
             folders: components["schemas"]["DeliveryFolder"][];
             items: components["schemas"]["DeliveryItem"][];
+        };
+        /** @description A page of deliveries, newest first; `nextCursor` is the last id, or null. */
+        DeliveryPage: {
+            items: components["schemas"]["DeliveryView"][];
+            nextCursor: string | null;
+        };
+        /** @description What was sent, as stored: `attempt` is added at send time. */
+        DeliveryPayload: {
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            occurredAt: string;
+            data: unknown;
+        };
+        /** @description One delivery: the outbox row and its log, as the listing shows it. */
+        DeliveryView: {
+            id: string;
+            /** @enum {string} */
+            event: "content.published" | "content.unpublished" | "content.deleted" | "schema.published" | "asset.created" | "asset.updated" | "asset.deleted" | "environment.created" | "environment.deleted" | "ping";
+            env: string | null;
+            /** @enum {string} */
+            status: "pending" | "delivering" | "delivered" | "failed";
+            attempts: number;
+            maxAttempts: number;
+            lastCode: number | null;
+            lastError: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            lastAttemptAt: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            nextAttemptAt: string | null;
+            redeliveredFrom: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            completedAt: string | null;
         };
         /** @description The comparison, one entry per document either side holds. */
         DiffResponse: {
@@ -1264,6 +1956,7 @@ export interface components {
                 documents: number;
                 versions: number;
                 keys: number;
+                promotions: number;
             };
         };
         /** @description One environment and what it holds — what a client names before asking whether to delete it. */
@@ -1272,6 +1965,7 @@ export interface components {
             key: string;
             name: string;
             isDefault: boolean;
+            previewUrl: string | null;
             /**
              * Format: date-time
              * @example 2026-01-31T12:00:00.000Z
@@ -1286,6 +1980,7 @@ export interface components {
             key: string;
             name: string;
             isDefault: boolean;
+            previewUrl: string | null;
             /**
              * Format: date-time
              * @example 2026-01-31T12:00:00.000Z
@@ -1454,6 +2149,40 @@ export interface components {
              */
             revokedAt: string | null;
         };
+        /** @description What a site reading the lake gets in this locale. `published`: this locale has its own published version of the copy. `draft`: it has a row with no published version, so delivery falls back to the default locale or answers null. `inherited`: it has no row, and delivery answers the default locale’s published version. `missing`: nothing is published here or in the default locale, and delivery answers null. `preview` is the string delivery would serve, trimmed and cut to 120 characters — absent for a json copy and for `missing`. */
+        LakeFieldLocale: {
+            /** @enum {string} */
+            state: "published" | "draft" | "inherited" | "missing";
+            preview?: string;
+        };
+        /** @description Either resolved — `locale`, `version` and `fallbacks` together describe the copy served in the field, `fallbacks` in the encoding `_meta.fallbacks` uses on one document — or `{ key, missing: true }`, meaning the field holds `null`: the copy has nothing published in the locale asked for or the default one, does not exist, or is not a key a lake can hold. `fallbacks` stay relative to that copy. */
+        LakeFieldMeta: {
+            key: string;
+            locale?: string;
+            version?: number;
+            fallbacks?: string[];
+            /** @enum {boolean} */
+            missing?: true;
+        };
+        /** @description One field and the copy it points at. `name` is the field’s path: 1 to 8 segments of letters, numbers, `-` and `_`, joined by `.`, at most 256 characters, and no segment is `__proto__` — such as `errors.card-declined`. A path is a copy or a group of other paths, never both. A 1.4.0 field name is a one-segment path. `exists` is whether the copy has a live row in any locale; `type` and `title` come from its default-locale row, otherwise from the first. A copy that does not exist — or a key a lake cannot hold — is `exists: false` with `type` and `title` null and no locales. */
+        LakeFieldView: {
+            name: string;
+            key: string;
+            exists: boolean;
+            /** @enum {string|null} */
+            type: "json" | "md" | "text" | null;
+            title: string | null;
+            locales: {
+                [key: string]: components["schemas"]["LakeFieldLocale"];
+            };
+        };
+        /** @description The lake’s current version (the draft head) and its fields in the order the lake stores them, each with its copy’s state in every project locale. */
+        LakeFieldsView: {
+            name: string;
+            version: number;
+            publishedVersion: number | null;
+            fields: components["schemas"]["LakeFieldView"][];
+        };
         /** @description The process is up and serving. */
         Liveness: {
             /** @enum {string} */
@@ -1528,6 +2257,9 @@ export interface components {
             id: string;
             tokenId: string;
             name: string;
+            app: string | null;
+            scopes: ("content:read" | "content:write" | "content:publish" | "assets:private")[] | null;
+            clientId: string | null;
             /**
              * Format: date-time
              * @example 2026-01-31T12:00:00.000Z
@@ -1560,13 +2292,46 @@ export interface components {
                 documents: number;
             }[];
         };
+        /** @description A credential that still works cannot be removed. Revoke it first — a live key or token is evidence of what can reach the project until somebody has decided it should not. */
+        NotRevoked: {
+            /** @enum {string} */
+            error: "not_revoked";
+            message: string;
+        };
+        /** @description An OAuth client registered for an MCP assistant. Public: no secret. */
+        OAuthClientView: {
+            client_id: string;
+            client_name: string;
+            redirect_uris: string[];
+            /** @enum {string} */
+            token_endpoint_auth_method: "none";
+            grant_types: "authorization_code"[];
+            response_types: "code"[];
+        };
+        /** @description A refusal from the token or revocation endpoint, in RFC 6749’s own shape, which is what an OAuth client reads. `invalid_request`: the request is malformed — not a form, a field missing or repeated — and nothing was spent, so it can be corrected and sent again. `unsupported_grant_type`: only `authorization_code` exists. `invalid_grant`: the code is unknown, expired or used, or was issued for another client, another redirect URI or another verifier; the code is spent either way, so sign in again. `invalid_client`: the client’s registration is gone. */
+        OAuthError: {
+            /** @enum {string} */
+            error: "invalid_request" | "invalid_grant" | "invalid_client" | "unsupported_grant_type";
+            error_description: string;
+            message: string;
+        };
+        /** @description Nothing: the same answer whether or not the token existed. */
+        OAuthRevokeView: Record<string, never>;
+        /** @description An access token: a personal token with the scopes the person approved. */
+        OAuthTokenView: {
+            access_token: string;
+            /** @enum {string} */
+            token_type: "Bearer";
+            expires_in?: number;
+            scope: string;
+        };
         /** @description The request body is bigger than `JSON_BODY_LIMIT`, or `ASSET_MAX_BYTES` on an upload. Mechanically actionable, which is why it has an envelope of its own: a client that reads this splits its batch and pushes again. */
         PayloadTooLarge: {
             /** @enum {string} */
             error: "payload_too_large";
             message: string;
         };
-        /** @description A signed-in person, and which credential they arrived with. */
+        /** @description A signed-in person, which credential they arrived with, and whether the account has a password to change. */
         PersonMeView: {
             id: string;
             email: string;
@@ -1575,12 +2340,16 @@ export interface components {
             kind: "user";
             /** @enum {string} */
             via: "session" | "token";
+            hasPassword: boolean;
         };
         /** @description A personal access token, without its secret. */
         PersonalTokenView: {
             id: string;
             tokenId: string;
             name: string;
+            app: string | null;
+            scopes: ("content:read" | "content:write" | "content:publish" | "assets:private")[] | null;
+            clientId: string | null;
             /**
              * Format: date-time
              * @example 2026-01-31T12:00:00.000Z
@@ -1602,6 +2371,16 @@ export interface components {
              */
             revokedAt: string | null;
         };
+        /** @description A short-lived pass to one document, in one locale, of one environment, and the address to open it at. **This is the only view in this API that carries a token.** It is valid for fifteen minutes from the moment it was minted, it is not stored anywhere and cannot be revoked one at a time, and it is not a credential for the management API: a preview read needs the site’s delivery key as well. Treat `url` as the secret it contains — anyone holding it sees that draft, and the drafts it references, until it expires. `token` is never logged by the API and appears in no error message. */
+        PreviewTokenView: {
+            token: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            expiresAt: string;
+            url: string;
+        };
         /** @description The configured caps a client should check before it sends: today the largest single upload, in bytes. */
         ProjectLimits: {
             assetMaxBytes: number;
@@ -1610,6 +2389,7 @@ export interface components {
         ProjectView: {
             id: string;
             slug: string;
+            previousSlugs: string[];
             name: string;
             defaultLocale: string;
             locales: string[];
@@ -1624,6 +2404,91 @@ export interface components {
             /** @enum {string|null} */
             role: "viewer" | "editor" | "owner" | null;
             limits: components["schemas"]["ProjectLimits"];
+        };
+        /** @description What a promotion applied, in the order it was asked for. */
+        PromoteResponse: {
+            promotion: string;
+            results: components["schemas"]["PromoteResult"][];
+        };
+        /** @description What one entry of a promotion did in the target. */
+        PromoteResult: {
+            key: string;
+            locale: string;
+            /** @enum {string} */
+            status: "created" | "updated" | "unchanged" | "deleted" | "not-found";
+            version: number | null;
+            /** @enum {string|null} */
+            publishStatus: "published" | "unchanged" | null;
+        };
+        /** @description A page of the promotions into one environment, newest first. */
+        PromotionPage: {
+            items: components["schemas"]["PromotionSummaryView"][];
+            /** @description The last record’s id, to send back as `cursor`; `null` when this page was the last one. */
+            nextCursor: string | null;
+        };
+        /** @description One promotion or clone that committed. The listing answers these, so ten records cost ten small rows. */
+        PromotionSummaryView: {
+            id: string;
+            /** @enum {string} */
+            kind: "promote" | "clone";
+            from: string;
+            to: string;
+            actor: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            at: string;
+            scope: {
+                prefix: string;
+                locales: string[] | null;
+            }[] | null;
+            publish: boolean;
+            message: string;
+            counts: {
+                created: number;
+                updated: number;
+                unchanged: number;
+                deleted: number;
+                notFound: number;
+                published: number;
+            };
+        };
+        /** @description One promotion, with what each of its entries did. */
+        PromotionView: {
+            id: string;
+            /** @enum {string} */
+            kind: "promote" | "clone";
+            from: string;
+            to: string;
+            actor: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            at: string;
+            scope: {
+                prefix: string;
+                locales: string[] | null;
+            }[] | null;
+            publish: boolean;
+            message: string;
+            counts: {
+                created: number;
+                updated: number;
+                unchanged: number;
+                deleted: number;
+                notFound: number;
+                published: number;
+            };
+            entries: {
+                key: string;
+                locale: string;
+                /** @enum {string} */
+                status: "created" | "updated" | "unchanged" | "deleted" | "not-found";
+                version: number | null;
+                published: boolean;
+            }[];
         };
         /** @description One entry of `problems`, taken apart: `path` is the field the refusal is reported at, `message` is the sentence, and `target` is the key of the document the refusal is about — `null` when it is about this body alone, such as a field the schema requires and the body does not hold. */
         PublishBlocker: {
@@ -1720,6 +2585,31 @@ export interface components {
             content: unknown;
             _meta: components["schemas"]["ResolvedMeta"];
         };
+        /** @description A published data lake resolved into one locale. `fields` is a tree: each field’s path (dotted segments such as `errors.card-declined`) is split on `.`. A group is an object holding only its own paths; a leaf holds its copy’s content exactly as `content/<key>?locale=&refs=0` serves it, or null. A group appears where its first path appears, and paths keep stored order inside it; order carries no meaning. */
+        ResolvedLake: {
+            name: string;
+            locale: string;
+            fields: {
+                [key: string]: unknown;
+            };
+            _meta: components["schemas"]["ResolvedLakeMeta"];
+        };
+        /** @description The lake’s published version and instant, the hash the ETag is taken from, and per field the copy, locale and version that answered. `fields` is flat, keyed by each field’s full path (`errors.card-declined`): a path present there is a copy, which is how a json copy is told from a group in the nested `fields` of the lake. `fallbacks` stay relative to that copy. `assets` covers `{ "$asset" }` pointers in json copies only, with paths relative to `fields` that run through the groups: `page.home.hero.image`. */
+        ResolvedLakeMeta: {
+            version: number;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            publishedAt: string;
+            contentHash: string;
+            fields: {
+                [key: string]: components["schemas"]["LakeFieldMeta"];
+            };
+            assets: components["schemas"]["ResolvedAssetReference"][];
+            /** @enum {boolean} */
+            assetsTruncated?: true;
+        };
         /** @description Which locale the body came from, and which fields were filled in behind it. Nothing in the merged body itself says which is which. */
         ResolvedMeta: {
             resolvedLocale: string;
@@ -1730,11 +2620,13 @@ export interface components {
              * Format: date-time
              * @example 2026-01-31T12:00:00.000Z
              */
-            publishedAt: string;
+            publishedAt: string | null;
             contentHash: string;
             refs: components["schemas"]["ResolvedReference"][];
             /** @enum {boolean} */
             refsTruncated?: true;
+            /** @enum {boolean} */
+            preview?: true;
             assets: components["schemas"]["ResolvedAssetReference"][];
             /** @enum {boolean} */
             assetsTruncated?: true;
@@ -1778,6 +2670,33 @@ export interface components {
         /** @description Every schema this environment holds, in name order. The list a schema picker, a Schemas page and a reference target filter are all made of. */
         SchemasView: {
             items: components["schemas"]["SchemaSummary"][];
+        };
+        /** @description A hit names the document, the heading it was found under and that heading’s `anchor` — the fragment to append to the page’s URL. `heading` and `anchor` are null **together**, on a hit that is about the page as a whole. `snippet` is plain text with no markup at all: a site marks the terms itself, which is the only way the marking can match its own tokenisation. `score` is comparable within one answer and meaningless across two — sorting by it or showing it is using it right, thresholding on it is not. `locale` is the locale the text was *written* in; `fallbackLocale` is present only when that is the project’s default rather than the locale asked for. */
+        SearchHit: {
+            key: string;
+            title: string;
+            heading: string | null;
+            anchor: string | null;
+            snippet: string;
+            score: number;
+            locale: string;
+            fallbackLocale?: string;
+        };
+        /** @description How many published documents the rebuild considered — distinct keys, not translations — and how many entries the index holds for this environment afterwards. Running it twice answers the same counts: the pass is idempotent. */
+        SearchReindexView: {
+            documents: number;
+            entries: number;
+        };
+        /** @description The published pages that answer a question, best first. `total` is the size of a **200-entry window per locale**, not of the whole match set: there is no deep paging, and `total` is exact for everything a caller can reach. It may exceed 200 where a fallback locale was merged in; paging still stops at 200. */
+        SearchResult: {
+            hits: components["schemas"]["SearchHit"][];
+            total: number;
+            _meta: {
+                q: string;
+                locale: string;
+                limit: number;
+                offset: number;
+            };
         };
         /** @description The rate limit counter could not be reached, so the request was refused rather than admitted uncounted. Transient. */
         ServiceUnavailable: {
@@ -1863,6 +2782,13 @@ export interface components {
              * @example 2026-01-31T12:00:00.000Z
              */
             unpublishedAt: string | null;
+            /** @description The environment, version and kind this was promoted or cloned from. */
+            promotedFrom: {
+                env: string;
+                version: number;
+                /** @enum {string} */
+                kind: "promote" | "clone";
+            } | null;
             content?: unknown;
         };
         /** @description The same bytes are already in the project with the other visibility, and the upload named the one it wanted. Nothing was stored and the existing file is unchanged — not even its visibility; `asset` is that file, so a client can offer it as it stands without a second request. An upload that sent no `visibility` part expressed no preference and is answered 200 with the existing asset instead. */
@@ -1873,6 +2799,50 @@ export interface components {
             /** @enum {string} */
             requestedVisibility: "public" | "private";
             asset: components["schemas"]["AssetView"];
+        };
+        /** @description The outcome of the most recent attempt on any delivery of the webhook. */
+        WebhookLastDelivery: {
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            at: string;
+            /** @enum {string} */
+            status: "delivered" | "failed";
+            code: number | null;
+        };
+        /** @description Why the worker turned a webhook off, and when. Resume with `PATCH { "active": true }`. */
+        WebhookPause: {
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            at: string;
+            reason: string;
+        };
+        /** @description A webhook subscription, without its secret. */
+        WebhookView: {
+            id: string;
+            name: string;
+            url: string;
+            events: ("content.published" | "content.unpublished" | "content.deleted" | "schema.published" | "asset.created" | "asset.updated" | "asset.deleted" | "environment.created" | "environment.deleted")[];
+            envs: string[] | null;
+            active: boolean;
+            paused: components["schemas"]["WebhookPause"] | null;
+            lastDelivery: components["schemas"]["WebhookLastDelivery"] | null;
+            consecutiveFailures: number;
+            verifySnippet: string;
+            createdBy: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-31T12:00:00.000Z
+             */
+            updatedAt: string;
         };
         /** @description One locale of one key with something outstanding. Completeness (`state`, `fallbacks`), review (`review`) and publication (`version` against `publishedVersion`) travel together because they are separate facts: a `translated` row can need review and still hold unpublished edits. For the `missing` view the row does not exist, so `title` and `type` come from the key’s default-locale row and the versions and `updatedAt` are null. */
         WorkQueueItem: {
@@ -1911,6 +2881,53 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "about.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version and, when known, the revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AboutView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
     "auth.github": {
         parameters: {
             query?: {
@@ -2339,6 +3356,85 @@ export interface operations {
             };
         };
     };
+    "auth.changePassword": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    currentPassword?: string;
+                    newPassword: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The password is changed, or set. This session stays signed in. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
     "auth.register": {
         parameters: {
             query?: never;
@@ -2366,8 +3462,8 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The credential is real but is not allowed to do this. */
-            403: {
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2473,6 +3569,8 @@ export interface operations {
                     name: string;
                     /** @enum {string|null} */
                     expiresIn?: "30d" | "90d" | "365d" | null;
+                    app?: string | null;
+                    scopes?: ("content:read" | "content:write" | "content:publish" | "assets:private")[] | null;
                 };
             };
         };
@@ -2581,6 +3679,72 @@ export interface operations {
             };
         };
     };
+    "auth.removeToken": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token’s id, as `GET /auth/tokens` reports it — never its `tokenId`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token is gone from the list. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential has not been revoked. Revoke it first, then remove it. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotRevoked"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
     "locales.list": {
         parameters: {
             query?: never;
@@ -2633,6 +3797,352 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "oauth.authorizeRequest": {
+        parameters: {
+            query: {
+                client_id: string;
+                redirect_uri: string;
+                response_type: "code";
+                /** @description Passed back untouched on the redirect. */
+                state?: string;
+                code_challenge: string;
+                code_challenge_method: "S256";
+                /** @description Space-separated, from read, write, publish. Names this server does not know are ignored; nothing left means read. */
+                scope?: string;
+                /** @description The MCP endpoint the token is for (RFC 8707): `${BASE_URL}/mcp` or one listed in `MCP_RESOURCE_URLS`. */
+                resource?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request is valid; this is what the approval page shows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizeRequestView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "oauth.approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    client_id: string;
+                    redirect_uri: string;
+                    /** @enum {string} */
+                    response_type: "code";
+                    /** @description Passed back untouched on the redirect. */
+                    state?: string;
+                    code_challenge: string;
+                    /** @enum {string} */
+                    code_challenge_method: "S256";
+                    /** @description Space-separated, from read, write, publish. Names this server does not know are ignored; nothing left means read. */
+                    scope?: string;
+                    /** @description The MCP endpoint the token is for (RFC 8707): `${BASE_URL}/mcp` or one listed in `MCP_RESOURCE_URLS`. */
+                    resource?: string;
+                    scopes: ("read" | "write" | "publish")[];
+                    /**
+                     * @description How long the token lives. An app’s token always expires.
+                     * @enum {string}
+                     */
+                    expiresIn: "30d" | "90d" | "365d";
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizeRedirectView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "oauth.register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description At most 64 characters once control and invisible formatting characters are removed. Optional: without one, or with nothing visible left, the client is named after the host of its first redirect URI. */
+                    client_name?: string | null;
+                    redirect_uris: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The client as registered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthClientView"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "oauth.revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @description The access token, `qt_<id>.qs_<secret>`. */
+                    token: string;
+                    /** @description Ignored. */
+                    token_type_hint?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Done, or there was nothing to do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthRevokeView"];
+                };
+            };
+            /** @description Refused, as RFC 6749 §5.2 shapes it: `error` and `error_description`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthError"];
+                };
+            };
+            /** @description The body is larger than the server accepts. The limit is `JSON_BODY_LIMIT`, 10MB by default, or `ASSET_MAX_BYTES` on an upload; split the request — or shrink the file — and send it again. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayloadTooLarge"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "oauth.token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @enum {string} */
+                    grant_type: "authorization_code";
+                    code: string;
+                    /** @description The PKCE verifier, 43–128 characters. */
+                    code_verifier: string;
+                    /** @description Exactly as sent to the authorization endpoint. */
+                    redirect_uri: string;
+                    client_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The access token. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthTokenView"];
+                };
+            };
+            /** @description Refused, as RFC 6749 §5.2 shapes it: `error` and `error_description`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthError"];
+                };
+            };
+            /** @description The body is larger than the server accepts. The limit is `JSON_BODY_LIMIT`, 10MB by default, or `ASSET_MAX_BYTES` on an upload; split the request — or shrink the file — and send it again. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayloadTooLarge"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
                 };
             };
         };
@@ -2744,7 +4254,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -2798,12 +4308,69 @@ export interface operations {
             };
         };
     };
+    "projects.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
     "projects.update": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -2811,6 +4378,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    slug?: string;
                     name?: string;
                     defaultLocale?: string;
                     locales?: string[];
@@ -2904,7 +4472,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -2972,7 +4540,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -3107,7 +4675,7 @@ export interface operations {
             path: {
                 /** @description The asset id: 26 lowercase base32 characters. */
                 id: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -3168,7 +4736,7 @@ export interface operations {
             path: {
                 /** @description The asset id: 26 lowercase base32 characters. */
                 id: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -3245,7 +4813,7 @@ export interface operations {
             path: {
                 /** @description The asset id: 26 lowercase base32 characters. */
                 id: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -3325,7 +4893,7 @@ export interface operations {
             path: {
                 /** @description The asset id: 26 lowercase base32 characters. */
                 id: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -3384,7 +4952,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -3443,7 +5011,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -3453,6 +5021,9 @@ export interface operations {
                 "application/json": {
                     key: string;
                     name: string;
+                    cloneFrom?: string;
+                    /** @default false */
+                    includeDrafts?: boolean;
                 };
             };
         };
@@ -3502,6 +5073,15 @@ export interface operations {
                     "application/json": components["schemas"]["ValidationError"];
                 };
             };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
             /** @description Something went wrong on our side. */
             500: {
                 headers: {
@@ -3518,7 +5098,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -3579,7 +5159,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -3644,6 +5224,176 @@ export interface operations {
             };
         };
     };
+    "environments.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    previewUrl?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The environment as it now stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "promotion.compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    from: string;
+                    scope: {
+                        prefix: string;
+                        locales?: string[];
+                    }[];
+                    /** @default 200 */
+                    limit?: number;
+                    /** @default null */
+                    cursor?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description One page of the report, in (key, locale) order, with a summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareResponse"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
     "documents.list": {
         parameters: {
             query?: {
@@ -3657,7 +5407,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -3730,7 +5480,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -3808,7 +5558,7 @@ export interface operations {
                 "If-Match"?: string;
             };
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -3915,7 +5665,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -3989,12 +5739,453 @@ export interface operations {
             };
         };
     };
+    "documents.lakeFields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A data lake’s name — the segment after `_lakes/`, never the whole key. */
+                name: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lake’s current version and its fields. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LakeFieldsView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "environments.previewToken": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The document to open, exactly as the editor addresses it. */
+                    key: string;
+                    /** @description The locale to open. Defaults to the project’s default. */
+                    locale?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The token, when it expires, and the address to open. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewTokenView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "promotion.promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    from: string;
+                    scope?: {
+                        prefix: string;
+                        locales?: string[];
+                    }[];
+                    entries: {
+                        key: string;
+                        locale?: string;
+                        baseHash?: string | null;
+                        sourceHash?: string | null;
+                    }[];
+                    /** @default false */
+                    publish?: boolean;
+                    message?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description What each entry did, in the order it was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromoteResponse"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Refused: either the actor may not use this route at all, or it named documents in folders it may not change — the second names every one. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"] | components["schemas"]["ForbiddenBatch"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description A lost race (`conflict` — retry as you are), a stale base (`base_mismatch` — pull first), or a deletion of something still referenced (`in_use` — nothing was applied); the body says which. One key rather than three, because a route documents one body per status and these three share 409. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conflict"] | components["schemas"]["BaseMismatch"] | components["schemas"]["InUse"];
+                };
+            };
+            /** @description The body is larger than the server accepts. The limit is `JSON_BODY_LIMIT`, 10MB by default, or `ASSET_MAX_BYTES` on an upload; split the request — or shrink the file — and send it again. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayloadTooLarge"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "promotion.list": {
+        parameters: {
+            query?: {
+                /** @description How many records to return: 1 to 50. Defaults to 10. */
+                limit?: number;
+                /** @description The `nextCursor` of the previous page — the last record’s id. Pass it back unchanged; the page after it is the records older than it. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the trail, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionPage"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "promotion.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The promotion’s id, as `GET …/promotions` reports it. */
+                id: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record, with its entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
     "publishing.publish": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4086,7 +6277,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4161,7 +6352,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4233,7 +6424,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4299,7 +6490,7 @@ export interface operations {
             path: {
                 /** @description A schema’s name — the segment after `_schemas/`, never the whole key. */
                 name: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4364,12 +6555,100 @@ export interface operations {
             };
         };
     };
+    "search.reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many documents were considered — distinct keys, not translations — and how many entries the index now holds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchReindexView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
     "sync.bulk": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4486,7 +6765,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4572,7 +6851,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4647,7 +6926,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4743,7 +7022,7 @@ export interface operations {
                 "If-None-Match"?: string;
             };
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4755,7 +7034,7 @@ export interface operations {
             /** @description A TypeScript module declaring a type for every schema. */
             200: {
                 headers: {
-                    /** @description Weak, and over the schema versions the file was generated from. */
+                    /** @description Weak, and over the schema and lake versions the file was generated from. */
                     ETag?: string;
                     /** @description `no-store`, always: the management API serves drafts. */
                     "Cache-Control"?: string;
@@ -4768,7 +7047,7 @@ export interface operations {
             /** @description The copy the caller already holds is current. The `ETag` is the one to send back next time, and `Cache-Control` is the same `no-store` as on a 200 — a 304 that dropped it would invite a cache to hold an answer that follows drafts. */
             304: {
                 headers: {
-                    /** @description Weak, and over the schema versions the file was generated from. */
+                    /** @description Weak, and over the schema and lake versions the file was generated from. */
                     ETag?: string;
                     /** @description `no-store`, always: the management API serves drafts. */
                     "Cache-Control"?: string;
@@ -4828,7 +7107,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -4925,7 +7204,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -5010,7 +7289,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -5080,7 +7359,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5139,7 +7418,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5216,7 +7495,7 @@ export interface operations {
             path: {
                 /** @description The folder’s id, as `GET /folders` reports it. */
                 folderId: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5284,7 +7563,7 @@ export interface operations {
             path: {
                 /** @description The folder’s id, as `GET /folders` reports it. */
                 folderId: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5359,7 +7638,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5546,7 +7825,7 @@ export interface operations {
             path: {
                 /** @description The staged import’s id, as `POST …/import` answered it. */
                 importId: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5607,7 +7886,7 @@ export interface operations {
             path: {
                 /** @description The staged import’s id, as `POST …/import` answered it. */
                 importId: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5648,6 +7927,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description A commit of this project is in flight — this import’s own, or a sibling’s — and the rows and objects an abort would delete are the ones that commit is working from. Nothing was deleted. Retry once it has finished; if the process behind it died, abort that import instead and this one will go through. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conflict"];
+                };
+            };
             /** @description Something went wrong on our side. */
             500: {
                 headers: {
@@ -5668,7 +7956,7 @@ export interface operations {
                 importId: string;
                 /** @description The asset id: 26 lowercase base32 characters. */
                 id: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5760,7 +8048,7 @@ export interface operations {
             path: {
                 /** @description The staged import’s id, as `POST …/import` answered it. */
                 importId: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5852,7 +8140,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5911,7 +8199,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -5992,7 +8280,7 @@ export interface operations {
             path: {
                 /** @description The API key’s public `keyId` — the half of the credential that is safe to store and to name in a URL, not the database `id`. */
                 keyId: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -6044,12 +8332,80 @@ export interface operations {
             };
         };
     };
+    "keys.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The API key’s public `keyId` — the half of the credential that is safe to store and to name in a URL, not the database `id`. */
+                keyId: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is gone from the project. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential has not been revoked. Revoke it first, then remove it. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotRevoked"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
     "members.list": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -6108,7 +8464,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -6187,7 +8543,7 @@ export interface operations {
             path: {
                 /** @description The member’s user id, as `GET /members` reports it. */
                 userId: string;
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
             };
             cookie?: never;
@@ -6248,6 +8604,765 @@ export interface operations {
             };
         };
     };
+    "projects.forgetPreviousSlug": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description One of the project’s `previousSlugs`. */
+                slug: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project as it now stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every webhook of the project, without secrets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookView"][];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    url: string;
+                    events: ("content.published" | "content.unpublished" | "content.deleted" | "schema.published" | "asset.created" | "asset.updated" | "asset.deleted" | "environment.created" | "environment.deleted")[];
+                    envs?: string[] | null;
+                    active?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The new webhook, with its secret. Store it now — it is never shown again. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedWebhookView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The webhook, without its secret. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The webhook and its log are gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    url?: string;
+                    events?: ("content.published" | "content.unpublished" | "content.deleted" | "schema.published" | "asset.created" | "asset.updated" | "asset.deleted" | "environment.created" | "environment.deleted")[];
+                    envs?: string[] | null;
+                    active?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The webhook as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.listDeliveries": {
+        parameters: {
+            query?: {
+                /** @description One status to show. Absent shows every delivery. */
+                status?: "pending" | "delivering" | "delivered" | "failed";
+                /** @description How many deliveries to return: 1 to 100. Defaults to 50. */
+                limit?: string;
+                /** @description The last `id` of the previous page. Opaque: send back what you were given. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of deliveries and where to resume. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryPage"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.getDelivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The delivery’s id — a ULID, the same one the envelope and `Quillet-Delivery` carry. */
+                deliveryId: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The delivery in full. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryDetailView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.redeliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The delivery’s id — a ULID, the same one the envelope and `Quillet-Delivery` carry. */
+                deliveryId: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new delivery, queued. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.rotateSecret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The webhook with its new secret. Store it now — it is never shown again. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedWebhookView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+        };
+    };
+    "webhooks.test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook’s id, as the list reports it. */
+                id: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ping, as it finished. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryView"];
+                };
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
     "delivery.asset": {
         parameters: {
             query?: {
@@ -6267,7 +9382,7 @@ export interface operations {
                 Range?: string;
             };
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The asset id: 26 lowercase base32 characters. */
                 id: string;
@@ -6391,6 +9506,8 @@ export interface operations {
                 locale?: string;
                 /** @description An ISO 8601 instant: what was live then. Never cached. */
                 at?: string;
+                /** @description A preview token from `POST …/envs/{env}/preview-tokens`: answers the draft instead of the published version. Never cached, and not combinable with `at`. */
+                preview?: string;
                 /** @description How many levels of `{ "$ref": … }` to inline: 0 to 5, 3 by default. 0 leaves every reference as it is written. */
                 refs?: string;
             };
@@ -6399,7 +9516,7 @@ export interface operations {
                 "If-None-Match"?: string;
             };
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -6415,7 +9532,7 @@ export interface operations {
                 headers: {
                     /** @description Weak, and taken from the resolved answer — not from where it came from. */
                     ETag?: string;
-                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read. */
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
                     "Cache-Control"?: string;
                     /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
                     Vary?: string;
@@ -6430,7 +9547,126 @@ export interface operations {
                 headers: {
                     /** @description Weak, and taken from the resolved answer — not from where it came from. */
                     ETag?: string;
-                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read. */
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
+                    "Cache-Control"?: string;
+                    /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "delivery.lake": {
+        parameters: {
+            query?: {
+                /** @description The locale to resolve into. Defaults to the project’s default. */
+                locale?: string;
+                /** @description Refused: a data lake is served as published only. */
+                preview?: string;
+                /** @description Refused: a data lake is served as published only. */
+                at?: string;
+            };
+            header?: {
+                /** @description One or more ETags this client already holds, or `*`. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description A data lake’s name — the segment after `_lakes/`, never the whole key. */
+                name: string;
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The data lake, resolved into the requested locale. */
+            200: {
+                headers: {
+                    /** @description Weak, and taken from the resolved answer — not from where it came from. */
+                    ETag?: string;
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
+                    "Cache-Control"?: string;
+                    /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolvedLake"];
+                };
+            };
+            /** @description The copy the caller already holds is current. The `ETag` is the one to send back next time, and `Cache-Control` and `Vary` are the same as on a 200 — a 304 that dropped them would have a shared cache forget how long to hold the copy it is revalidating. */
+            304: {
+                headers: {
+                    /** @description Weak, and taken from the resolved answer — not from where it came from. */
+                    ETag?: string;
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
                     "Cache-Control"?: string;
                     /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
                     Vary?: string;
@@ -6512,6 +9748,8 @@ export interface operations {
                 locale?: string;
                 /** @description An ISO 8601 instant: what was live then. Never cached. */
                 at?: string;
+                /** @description A preview token from `POST …/envs/{env}/preview-tokens`: answers the draft instead of the published version. Never cached, and not combinable with `at`. */
+                preview?: string;
                 /** @description Comma-separated. An item must carry every one of them. */
                 tags?: string;
                 /** @description How many levels below the prefix to reach: 1 to 10. */
@@ -6522,7 +9760,7 @@ export interface operations {
                 "If-None-Match"?: string;
             };
             path: {
-                /** @description The project’s slug, as it was created — never its id. */
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
                 project: string;
                 /** @description The environment’s key within the project. */
                 env: string;
@@ -6536,7 +9774,7 @@ export interface operations {
                 headers: {
                     /** @description Weak, and taken from the resolved answer — not from where it came from. */
                     ETag?: string;
-                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read. */
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
                     "Cache-Control"?: string;
                     /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
                     Vary?: string;
@@ -6551,7 +9789,134 @@ export interface operations {
                 headers: {
                     /** @description Weak, and taken from the resolved answer — not from where it came from. */
                     ETag?: string;
-                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read. */
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
+                    "Cache-Control"?: string;
+                    /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential was sent, or the one that was is not recognised. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The credential is real but is not allowed to do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such resource, or none this credential is allowed to know about. On the public bytes route there is no credential at all, so it is also the answer to an id that is not one, to an asset in another project and to a project that does not exist — one answer, because telling them apart would tell a stranger which ids are worth guessing. It carries `Cache-Control: no-store`, so a miss is never the copy a CDN keeps. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request was understood and refused, field by field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description Too many requests in the current window. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+            /** @description Something went wrong on our side. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Internal"];
+                };
+            };
+            /** @description The rate limit counter is unreachable. Retry shortly. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "delivery.search": {
+        parameters: {
+            query: {
+                /** @description What to search for. Mongo’s own grammar works inside it — `"a phrase"` and `-excluded` — and it is never read as a regular expression. 1 to 200 characters. */
+                q: string;
+                /** @description The locale to search in. Defaults to the project’s default. */
+                locale?: string;
+                /** @description A slash-terminated folder path: only documents under it. */
+                prefix?: string;
+                /** @description Comma-separated. A document must carry every one of them. */
+                tags?: string;
+                /** @description Refused: search covers published content only. */
+                preview?: string;
+                /** @description Refused: the index stores one state, the present. */
+                at?: string;
+                /** @description How many results to answer: 1 to 50, 10 by default. */
+                limit?: string;
+                /** @description Where to start, 0-based. `offset + limit` may not exceed 200. */
+                offset?: string;
+            };
+            header?: {
+                /** @description One or more ETags this client already holds, or `*`. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description The project’s slug — its current one, or an old one it still answers to after a rename. Never its id. */
+                project: string;
+                /** @description The environment’s key within the project. */
+                env: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pages that answer the question, and where in each. */
+            200: {
+                headers: {
+                    /** @description Weak, and taken from the resolved answer — not from where it came from. */
+                    ETag?: string;
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
+                    "Cache-Control"?: string;
+                    /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResult"];
+                };
+            };
+            /** @description The copy the caller already holds is current. The `ETag` is the one to send back next time, and `Cache-Control` and `Vary` are the same as on a 200 — a 304 that dropped them would have a shared cache forget how long to hold the copy it is revalidating. */
+            304: {
+                headers: {
+                    /** @description Weak, and taken from the resolved answer — not from where it came from. */
+                    ETag?: string;
+                    /** @description Short in the browser and longer at the edge, because the edge is the copy a publish can invalidate. `no-store` for a pinned `?at=` read, and for a `?preview=` read, which also carries no `ETag`. */
                     "Cache-Control"?: string;
                     /** @description `Authorization`, always: two projects’ keys address the same URL shape, and a shared cache that ignored the credential would hand one project’s content to another’s reader. */
                     Vary?: string;
