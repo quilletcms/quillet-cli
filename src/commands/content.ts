@@ -21,12 +21,12 @@ type WorkQueueView = components['schemas']['WorkQueuePage']['view']
  *
  * `_index` on its own is the root folder's settings document — `parseKey` accepts
  * it and `indexFolderOf` answers the root for it — so it is a key like any other.
- * `_schemas` and `_singletons` are folders and name no document alone.
+ * `_schemas`, `_singletons` and `_lakes` are folders and name no document alone.
  */
 export function requireKey(key: string): string {
   if (!validKey(key.split('/'))) {
     throw new UsageError(
-      `"${key}" is not a document key. A key is lowercase segments joined by / — docs/intro, docs/v1.2/intro, _index, docs/_index, _schemas/hero or _singletons/settings.`,
+      `"${key}" is not a document key. A key is lowercase segments joined by / — docs/intro, docs/v1.2/intro, _index, docs/_index, _schemas/hero, _singletons/settings or _lakes/checkout-errors.`,
     )
   }
   return key

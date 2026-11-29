@@ -48,8 +48,8 @@ const TYPE_BY_EXT: Record<string, DocType> = { json: 'json', md: 'md', txt: 'tex
  */
 const SEGMENT = /^[a-z0-9][a-z0-9._-]*$/
 const INDEX_SEGMENT = '_index'
-/** The two reserved folders that are the holes in `SEGMENT`'s leading-underscore rule. */
-const ROOT_FOLDERS = new Set(['_schemas', '_singletons'])
+/** The three reserved folders that are the holes in `SEGMENT`'s leading-underscore rule. */
+const ROOT_FOLDERS = new Set(['_schemas', '_singletons', '_lakes'])
 const MAX_KEY_LENGTH = 512
 const MAX_KEY_DEPTH = 16
 
@@ -152,7 +152,7 @@ function parseMetaPath(contentDir: string, path: string): { key: string; locale:
 
 /**
  * Whether `raw` is a folder path the scope can hold: slash-terminated, every segment
- * legal, and the two reserved root folders allowed where the CMS allows them.
+ * legal, and the three reserved root folders allowed where the CMS allows them.
  *
  * Here rather than in `config.ts` because it is a fact about the key grammar above,
  * and `init` has to refuse a bad `--scope` before it writes one into the config.
