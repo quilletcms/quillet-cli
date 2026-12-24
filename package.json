@@ -11,6 +11,7 @@
     "type": "git",
     "url": "git+https://github.com/quilletcms/quillet-cli.git"
   },
+  "homepage": "https://quillet.kozakov.dev/docs/cli/",
   "bin": {
     "quillet": "dist/cli.js"
   },
