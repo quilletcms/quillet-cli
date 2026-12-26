@@ -23,6 +23,23 @@ const dir = (files: Record<string, string> = {}) => {
 }
 
 describe('readConfigFile', () => {
+  it('accepts the SDK timeout and fallback settings and still refuses an unknown key', () => {
+    const file = join(
+      dir({
+        '.quilletrc':
+          '{ "apiUrl": "https://cms.example.com", "project": "handbook", "timeout": 2, "fallback": { "stale": true } }',
+      }),
+      '.quilletrc',
+    )
+    expect(readConfigFile(file, {})).toEqual({
+      apiUrl: 'https://cms.example.com',
+      project: 'handbook',
+    })
+    expect(() =>
+      readConfigFile(join(dir({ '.quilletrc': '{ "bogus": 1 }' }), '.quilletrc'), {}),
+    ).toThrow(/unknown keys: bogus/)
+  })
+
   it('reads the shared keys and the sync section, ignores the SDK keys, refuses key and unknowns', () => {
     const root = dir({
       '.quilletrc':

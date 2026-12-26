@@ -45,7 +45,7 @@ export const CONFIG_FILES = [
 /** What the CLI and the SDK both read. */
 const SHARED_KEYS = ['apiUrl', 'project', 'env', 'locale'] as const
 /** Read by the SDK, ignored here: one file serves both tools. */
-const SDK_ONLY_KEYS = new Set(['assets', 'cache', 'refs', 'retry'])
+const SDK_ONLY_KEYS = new Set(['assets', 'cache', 'fallback', 'refs', 'retry', 'timeout'])
 /** The API's own slug shape, for `project` and `env`. */
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
 /**
