@@ -49,6 +49,7 @@ In CI, set `QUILLET_MANAGEMENT_KEY` to `<keyId>:<secret>` instead of signing in.
 - [Sync a repository](https://quillet.kozakov.dev/docs/cli/sync/)
 - [Backup and restore](https://quillet.kozakov.dev/docs/cli/backup-and-restore/)
 - [Scripting](https://quillet.kozakov.dev/docs/cli/scripting/)
+- [Changelog](https://quillet.kozakov.dev/docs/cli/changelog/)
 
 ## Contributing
 
