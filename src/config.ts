@@ -45,7 +45,7 @@ export const CONFIG_FILES = [
 /** What the CLI and the SDK both read. */
 const SHARED_KEYS = ['apiUrl', 'project', 'env', 'locale'] as const
 /** Read by the SDK, ignored here: one file serves both tools. */
-const SDK_ONLY_KEYS = new Set(['assets', 'cache', 'refs', 'retry'])
+const SDK_ONLY_KEYS = new Set(['assets', 'cache', 'fallback', 'refs', 'retry', 'timeout'])
 /** The API's own slug shape, for `project` and `env`. */
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
 /**
@@ -160,13 +160,21 @@ export function readConfigFile(path: string, env: NodeJS.ProcessEnv): Partial<Co
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new UsageError(`${file} must hold one object`)
   }
-  const object = substitute(raw, env, file) as Record<string, unknown>
+  // The SDK's own settings are set aside before `${VAR}` is substituted: a variable
+  // named only inside one of them may exist only where the site runs, so the CLI
+  // never looks it up. The unknown-key check below still sees every raw key.
+  const rawKeys = Object.keys(raw)
+  const object = substitute(
+    Object.fromEntries(Object.entries(raw).filter(([k]) => !SDK_ONLY_KEYS.has(k))),
+    env,
+    file,
+  ) as Record<string, unknown>
   if ('key' in object) {
     throw new UsageError(
       `A key belongs in QUILLET_MANAGEMENT_KEY, not in ${basename(file)} — run quillet login, or set that variable`,
     )
   }
-  const unknown = Object.keys(object).filter(
+  const unknown = rawKeys.filter(
     (k) =>
       !SHARED_KEYS.includes(k as (typeof SHARED_KEYS)[number]) &&
       k !== 'sync' &&
